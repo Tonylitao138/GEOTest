@@ -167,15 +167,16 @@ enum VerificationType {
 // ==================== 企业与产品 ====================
 
 model Company {
-  id            String   @id @default(uuid())
-  name          String
-  industry      String
-  description   String?
-  website       String?
-  articleConfig Json?
-  llmConfig     Json?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                String   @id @default(uuid())
+  name              String
+  industry          String
+  description       String?
+  website           String?
+  articleConfig     Json?
+  llmConfig         Json?
+  autoPublishConfig Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   users            User[]
   products         Product[]

@@ -22,6 +22,7 @@ import {
   Quote,
   Shield,
   GraduationCap,
+  Zap,
 } from 'lucide-react';
 import { getUser, logout } from '@/lib/auth';
 
@@ -66,6 +67,7 @@ const MENU_GROUPS: MenuGroup[] = [
     items: [
       { title: '平台账号', href: '/publish/accounts', icon: Globe },
       { title: '发布任务', href: '/publish', icon: Send },
+      { title: '自动发布', href: '/publish/auto', icon: Zap },
     ],
   },
   {

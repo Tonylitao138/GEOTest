@@ -198,3 +198,33 @@ companyRoutes.put('/article-config', requireRole('OWNER', 'OPERATOR'), zValidato
   return c.json({ success: true, data: config });
 });
 
+// ==================== 自动发布配置 ====================
+
+const autoPublishConfigSchema = z.object({
+  enabled: z.boolean(),
+  platforms: z.array(z.string().min(1)).default([]),
+  qualityCheck: z.boolean().default(true),
+  minQualityScore: z.number().min(0).max(100).default(60),
+});
+
+// GET /company/auto-publish-config
+companyRoutes.get('/auto-publish-config', async (c) => {
+  const user = c.get('user');
+  if (!user.companyId) {
+    return c.json({ success: false, error: { code: '3001', message: '未配置企业信息' } }, 400);
+  }
+  const company = await prisma.company.findUnique({ where: { id: user.companyId }, select: { autoPublishConfig: true } });
+  return c.json({ success: true, data: company?.autoPublishConfig || { enabled: false, platforms: [], qualityCheck: true, minQualityScore: 60 } });
+});
+
+// PUT /company/auto-publish-config
+companyRoutes.put('/auto-publish-config', requireRole('OWNER', 'OPERATOR'), zValidator('json', autoPublishConfigSchema), async (c) => {
+  const user = c.get('user');
+  if (!user.companyId) {
+    return c.json({ success: false, error: { code: '3001', message: '未配置企业信息' } }, 400);
+  }
+  const config = c.req.valid('json');
+  await prisma.company.update({ where: { id: user.companyId }, data: { autoPublishConfig: config } });
+  return c.json({ success: true, data: config });
+});
+

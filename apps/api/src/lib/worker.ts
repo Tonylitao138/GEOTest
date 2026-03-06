@@ -7,6 +7,7 @@ import { generateTopics } from '../services/topic-generator';
 import { generateContent, regenerateContent } from '../services/content-generator';
 import { distillKeywords } from '../services/keyword-distiller';
 import { verifyIndexing } from '../services/indexing-verifier';
+import { tryAutoPublish } from '../services/auto-publisher';
 
 let worker: Worker | null = null;
 
@@ -25,16 +26,32 @@ async function processJob(bullJob: Job<QueueJobData>): Promise<void> {
       );
       break;
 
-    case 'content_generate':
+    case 'content_generate': {
       await generateContent(payload.topicId, jobId, userId, payload.opts);
+      const genJob = await prisma.job.findUnique({ where: { id: jobId } });
+      if (genJob?.status === 'COMPLETED' && genJob.result) {
+        const contentId = (genJob.result as any).contentId;
+        if (contentId) {
+          await tryAutoPublish(contentId, userId);
+        }
+      }
       break;
+    }
 
-    case 'content_regenerate':
+    case 'content_regenerate': {
       await regenerateContent(payload.contentId, jobId, userId, {
         angle: payload.angle,
         provider: payload.provider,
       });
+      const regenJob = await prisma.job.findUnique({ where: { id: jobId } });
+      if (regenJob?.status === 'COMPLETED' && regenJob.result) {
+        const contentId = (regenJob.result as any).contentId;
+        if (contentId) {
+          await tryAutoPublish(contentId, userId);
+        }
+      }
       break;
+    }
 
     case 'keyword_distill':
       await distillKeywords(
