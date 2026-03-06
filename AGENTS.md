@@ -30,6 +30,14 @@ Docker daemon must be started first: `sudo dockerd &>/tmp/dockerd.log &` (wait ~
 - SMS sending is skipped when Aliyun credentials are not configured (logs only).
 - Login flow requires a captcha token: `GET /api/v1/auth/captcha-token` first, then pass the token in `send-code` body.
 
+### Auto-Publish Flow
+- After content generation via BullMQ worker, `tryAutoPublish()` in `services/auto-publisher.ts` runs quality check and creates `PENDING_EXTENSION` publications.
+- Config stored in `Company.autoPublishConfig` JSON field; managed via `GET/PUT /company/auto-publish-config`.
+- Chrome Extension (`apps/extension/`) polls heartbeat, opens platform write page, content script auto-fills title/body.
+- **MV3 Service Worker caveat**: The extension's background service worker can go idle, causing `chrome.tabs.create` to silently fail when triggered from popup. If the plugin's "执行发布" button doesn't open a new tab, reload the extension and retry. Keeping the service worker DevTools open helps keep it alive.
+- The `SUPER_ADMIN` account created by `scripts/init-super-admin.ts` defaults to `FREE` plan (0 article quota). Upgrade to `YEARLY_ULTIMATE` before testing content generation.
+
 ### Known Caveats
 - `@geo/shared` build (`tsc`) fails because it has no local `typescript` devDependency. This does not affect `pnpm dev` since `tsx` and `next dev` consume raw `.ts` files directly.
 - `pnpm.onlyBuiltDependencies` is configured in root `package.json`; `msgpackr-extract` build script is ignored by design.
+- CSDN (`passport.csdn.net`) is unreachable from the Cloud Agent VM network.

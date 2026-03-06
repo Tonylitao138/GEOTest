@@ -269,14 +269,19 @@ const PUBLISH_URLS = {
 };
 
 async function fetchTaskDetail(publicationId) {
+  const url = `${apiBase}/extension/plugin/task/${publicationId}`;
+  console.log(`[智荐通] fetchTaskDetail: url=${url}, token=${extensionToken?.slice(0, 8)}...`);
   try {
-    const res = await fetch(`${apiBase}/extension/plugin/task/${publicationId}`, {
+    const res = await fetch(url, {
       headers: { 'X-Extension-Token': extensionToken },
     });
+    console.log(`[智荐通] fetchTaskDetail: status=${res.status}`);
     const json = await res.json();
+    console.log(`[智荐通] fetchTaskDetail: success=${json.success}`);
     if (json.success) return json.data;
+    console.error(`[智荐通] fetchTaskDetail: API error:`, json.error);
   } catch (err) {
-    console.error('[智荐通] fetchTaskDetail 失败:', err.message);
+    console.error('[智荐通] fetchTaskDetail 失败:', err.message, err.stack);
   }
   return null;
 }
@@ -284,9 +289,11 @@ async function fetchTaskDetail(publicationId) {
 async function execTask(publicationId, platform) {
   try {
     await configPromise;
+    console.log(`[智荐通] execTask 开始: pubId=${publicationId}, platform=${platform}, apiBase=${apiBase}, hasToken=${!!extensionToken}`);
 
     // 先获取任务详情（包含文章标题和正文）
     const task = await fetchTaskDetail(publicationId);
+    console.log(`[智荐通] fetchTaskDetail 结果:`, task ? `title=${task.title?.slice(0, 30)}` : 'NULL');
     if (!task) {
       return { ok: false, error: '获取任务详情失败，请检查插件是否已配置 Token' };
     }
