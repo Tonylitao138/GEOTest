@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "智荐通发布助手",
+  "version": "1.0.0",
+  "description": "智荐通平台的浏览器发布插件，在用户本地浏览器执行内容发布，无需共享账号密码。",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://zhuanlan.zhihu.com/*",
+    "https://www.zhihu.com/*",
+    "https://mp.sohu.com/*",
+    "https://mp.toutiao.com/*",
+    "https://creator.xiaohongshu.com/*",
+    "https://baijiahao.baidu.com/*",
+    "https://mp.csdn.net/*",
+    "http://localhost:*/*",
+    "https://*.zhijiantong.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "智荐通发布助手"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://zhuanlan.zhihu.com/*",
+        "https://www.zhihu.com/*",
+        "https://mp.sohu.com/*",
+        "https://mp.toutiao.com/*",
+        "https://creator.xiaohongshu.com/*",
+        "https://baijiahao.baidu.com/*",
+        "https://mp.csdn.net/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost:*/*",
+        "https://*.zhijiantong.com/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

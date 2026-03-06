@@ -1,0 +1,4 @@
+-- Development seed data
+-- This file is only for local development / Docker init.
+-- DO NOT include real credentials or emails here.
+-- Use environment variables for test accounts in CI/CD.

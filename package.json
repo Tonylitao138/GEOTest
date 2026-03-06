@@ -1,0 +1,22 @@
+{
+  "name": "geo-system",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.30.2",
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "dev:api": "pnpm --filter @geo/api dev",
+    "dev:web": "pnpm --filter @geo/web dev",
+    "db:push": "pnpm --filter @geo/api db:push",
+    "db:migrate": "pnpm --filter @geo/api db:migrate",
+    "db:studio": "pnpm --filter @geo/api db:studio"
+  },
+  "devDependencies": {
+    "turbo": "^2.8.11"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@prisma/engines", "@prisma/client", "esbuild", "prisma", "sharp"]
+  }
+}

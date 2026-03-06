@@ -1,0 +1,704 @@
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { apiFetch } from '@/lib/api';
+import { getUser } from '@/lib/auth';
+import { FileEdit, Check, Loader2, AlertCircle, ArrowRight, KeyRound, Lock, X, Zap } from 'lucide-react';
+
+interface QuotaInfo { used: number; limit: number; remaining: number; }
+
+function UpgradeModal({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative bg-card rounded-lg shadow-2xl w-full max-w-md p-8 text-center">
+        <button onClick={onClose} className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-muted-foreground hover:bg-muted/80 transition-colors cursor-pointer">
+          <X size={16} />
+        </button>
+        <div className="w-14 h-14 rounded-lg bg-muted flex items-center justify-center mx-auto mb-5">
+          <Lock size={24} className="text-foreground" />
+        </div>
+        <h2 className="text-xl font-bold text-foreground mb-2">需要升级才能继续</h2>
+        <p className="text-sm text-muted-foreground mb-6 leading-relaxed">
+          注册体验版仅提供 1 次关键词蒸馏。<br />
+          升级基础版，每月可生成话题与文章，解锁完整 GEO 流程。
+        </p>
+        <div className="space-y-3 text-left mb-6">
+          {[
+            '基础版 ¥99/月：每月蒸馏 5 次，生成文章 10 篇',
+            'Plus ¥199/月：每月蒸馏 50 次，生成文章 100 篇',
+            'Pro ¥299/月：每月蒸馏 200 次，生成文章 300 篇',
+          ].map((item) => (
+            <div key={item} className="flex items-center gap-2.5 text-sm text-muted-foreground">
+              <Zap size={14} className="text-foreground/80 flex-shrink-0" />
+              {item}
+            </div>
+          ))}
+        </div>
+        <button onClick={onClose} className="w-full py-3 bg-foreground text-background text-sm font-semibold rounded-lg hover:bg-foreground text-background transition-colors cursor-pointer">
+          查看升级方案
+        </button>
+        <button onClick={onClose} className="mt-3 text-xs text-muted-foreground hover:text-muted-foreground transition-colors cursor-pointer">
+          暂不升级
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface Topic {
+  id: string;
+  title: string;
+  angle?: string;
+  estimatedScore?: number;
+  status: string;
+  createdAt: string;
+}
+
+interface Product { id: string; name: string; }
+
+interface SelectedKeyword {
+  id: string;
+  keyword: string;
+  level: string;
+  score?: number;
+}
+
+const angleLabels: Record<string, string> = {
+  problem_solving: '问题解决',
+  comparison: '对比分析',
+  case_study: '案例研究',
+  data_insight: '数据洞察',
+};
+
+export default function GenerateArticlePage() {
+  const router = useRouter();
+  const mountedRef = useRef(true);
+  useEffect(() => { return () => { mountedRef.current = false; }; }, []);
+  const [step, setStep] = useState(1);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [selectedProduct, setSelectedProduct] = useState('');
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [selectedTopics, setSelectedTopics] = useState<Set<string>>(new Set());
+  const [articlesPerTopic, setArticlesPerTopic] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [generatingArticles, setGeneratingArticles] = useState(false);
+  const [genProgress, setGenProgress] = useState('');
+  const [error, setError] = useState('');
+  const [incomingKeywords, setIncomingKeywords] = useState<SelectedKeyword[]>([]);
+  const [distillQuota, setDistillQuota] = useState<QuotaInfo | null>(null);
+  const [showUpgrade, setShowUpgrade] = useState(false);
+
+  const user = getUser();
+  const isFree = user?.planType === 'FREE';
+
+  const TOPIC_JOB_KEY = 'topic_gen_job';
+  const TOPIC_STATE_KEY = 'topic_gen_state';
+  const ARTICLE_JOB_KEY = 'article_gen_job';
+
+  useEffect(() => {
+    if (!getUser()) { router.replace('/login'); return; }
+    const raw = sessionStorage.getItem('selected_keywords');
+    const pid = sessionStorage.getItem('selected_product_id');
+    if (raw && pid) {
+      try {
+        const kws: SelectedKeyword[] = JSON.parse(raw);
+        setIncomingKeywords(kws);
+        setSelectedProduct(pid);
+        sessionStorage.removeItem('selected_keywords');
+        sessionStorage.removeItem('selected_product_id');
+      } catch {}
+    }
+    restoreTopicState();
+    loadProducts().then(() => resumeJobs());
+    loadDistillQuota();
+  }, [router]);
+
+  function restoreTopicState() {
+    const saved = sessionStorage.getItem(TOPIC_STATE_KEY);
+    if (!saved) return;
+    try {
+      const s = JSON.parse(saved);
+      if (s.step) setStep(s.step);
+      if (s.selectedProduct) setSelectedProduct(s.selectedProduct);
+      if (s.topics?.length) setTopics(s.topics);
+      if (s.selectedTopics?.length) setSelectedTopics(new Set(s.selectedTopics));
+      if (s.articlesPerTopic) setArticlesPerTopic(s.articlesPerTopic);
+    } catch {}
+  }
+
+  function saveTopicState() {
+    sessionStorage.setItem(TOPIC_STATE_KEY, JSON.stringify({
+      step, selectedProduct, topics, selectedTopics: Array.from(selectedTopics), articlesPerTopic,
+    }));
+  }
+
+  useEffect(() => {
+    if (topics.length > 0 || step > 1) {
+      saveTopicState();
+    }
+  }, [step, selectedProduct, topics, selectedTopics, articlesPerTopic]);
+
+  async function resumeJobs() {
+    const topicJobId = sessionStorage.getItem(TOPIC_JOB_KEY);
+    if (topicJobId) {
+      await resumeTopicJob(topicJobId);
+      return;
+    }
+    const articleJobRaw = sessionStorage.getItem(ARTICLE_JOB_KEY);
+    if (articleJobRaw) {
+      await resumeArticleJob(articleJobRaw);
+    }
+  }
+
+  async function resumeTopicJob(jobId: string) {
+    try {
+      const check = await apiFetch<{ status: string }>(`/jobs/${jobId}`);
+      if (check.status === 'completed' || check.status === 'failed') {
+        sessionStorage.removeItem(TOPIC_JOB_KEY);
+        if (check.status === 'completed' && selectedProduct) {
+          const newTopics = await apiFetch<Topic[]>(`/topics?productId=${selectedProduct}&jobId=${jobId}`);
+          setTopics(newTopics);
+          setStep(2);
+        }
+        return;
+      }
+      setGenerating(true);
+      setStep(2);
+      setGenProgress('恢复话题生成进度...');
+      await pollTopicJob(jobId);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setGenerating(false);
+      setGenProgress('');
+      sessionStorage.removeItem(TOPIC_JOB_KEY);
+    }
+  }
+
+  async function resumeArticleJob(raw: string) {
+    try {
+      const state = JSON.parse(raw);
+      if (!state.jobId) { sessionStorage.removeItem(ARTICLE_JOB_KEY); return; }
+      const check = await apiFetch<{ status: string }>(`/jobs/${state.jobId}`);
+      if (check.status === 'completed' || check.status === 'failed') {
+        sessionStorage.removeItem(ARTICLE_JOB_KEY);
+        if (check.status === 'completed' && mountedRef.current) {
+          sessionStorage.setItem('just_generated_articles', '1');
+          sessionStorage.removeItem('last_viewed_content');
+          router.push('/content');
+        }
+        return;
+      }
+      setGeneratingArticles(true);
+      setStep(3);
+      setGenProgress(`恢复文章生成进度 (${state.completed || 0}/${state.total || '?'})...`);
+      let finalStatus = '';
+      for (let attempts = 0; attempts < 150; attempts++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        try {
+          const job = await apiFetch<{ status: string; progress: number }>(`/jobs/${state.jobId}`);
+          if (job.status === 'completed' || job.status === 'failed') { finalStatus = job.status; break; }
+          const pct = job.progress ?? 0;
+          if (pct < 70) setGenProgress(`恢复文章生成中... LLM 写作中`);
+          else setGenProgress(`恢复文章生成中... 即将完成`);
+        } catch {}
+      }
+      if (!finalStatus) {
+        try {
+          const last = await apiFetch<{ status: string }>(`/jobs/${state.jobId}`);
+          finalStatus = last.status;
+        } catch {}
+      }
+      sessionStorage.removeItem(ARTICLE_JOB_KEY);
+      if ((finalStatus === 'completed' || finalStatus === 'failed') && mountedRef.current) {
+        sessionStorage.setItem('just_generated_articles', '1');
+        sessionStorage.removeItem('last_viewed_content');
+        router.push('/content');
+      }
+    } catch {
+      sessionStorage.removeItem(ARTICLE_JOB_KEY);
+    } finally {
+      setGeneratingArticles(false);
+      setGenProgress('');
+    }
+  }
+
+  async function loadDistillQuota() {
+    try {
+      const data = await apiFetch<{ usage: { distills: QuotaInfo } }>('/subscription');
+      setDistillQuota(data.usage.distills);
+    } catch {}
+  }
+
+
+  async function loadProducts() {
+    try {
+      const data = await apiFetch<Product[]>('/company/products');
+      setProducts(data);
+      if (data.length > 0 && !selectedProduct) setSelectedProduct(data[0].id);
+    } catch {} finally { setLoading(false); }
+  }
+
+  async function pollTopicJob(jobId: string): Promise<void> {
+    for (let attempts = 0; attempts < 75; attempts++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        const job = await apiFetch<{ status: string; progress: number; error?: string }>(`/jobs/${jobId}`);
+        if (job.progress < 30) setGenProgress('正在准备上下文...');
+        else if (job.progress < 70) setGenProgress('LLM 生成话题中...');
+        else setGenProgress('即将完成...');
+        if (job.status === 'completed') {
+          const newTopics = await apiFetch<Topic[]>(`/topics?productId=${selectedProduct}&jobId=${jobId}`);
+          setTopics(newTopics);
+          setSelectedTopics(new Set());
+          sessionStorage.removeItem(TOPIC_JOB_KEY);
+          return;
+        }
+        if (job.status === 'failed') {
+          sessionStorage.removeItem(TOPIC_JOB_KEY);
+          throw new Error(job.error || '选题生成失败，请检查LLM服务');
+        }
+      } catch (err: any) {
+        if (err.message?.includes('选题生成失败') || err.message?.includes('LLM')) throw err;
+      }
+    }
+    sessionStorage.removeItem(TOPIC_JOB_KEY);
+    throw new Error('话题生成超时，请检查后端LLM服务是否正常');
+  }
+
+  async function handleGenerateTopics() {
+    if (!selectedProduct) return;
+    if (isFree && distillQuota && distillQuota.remaining <= 0) {
+      setShowUpgrade(true);
+      return;
+    }
+    setGenerating(true);
+    setError('');
+    setGenProgress('正在生成话题，LLM 分析中...');
+    try {
+      const body: any = { productId: selectedProduct, count: 10 };
+      if (incomingKeywords.length > 0) {
+        body.keywords = incomingKeywords.map(k => k.keyword);
+      }
+      const data = await apiFetch<{ jobId: string }>('/topics/generate', {
+        method: 'POST',
+        body,
+      });
+      sessionStorage.setItem(TOPIC_JOB_KEY, data.jobId);
+      saveTopicState();
+      await pollTopicJob(data.jobId);
+    } catch (err: any) { setError(err.message); }
+    finally { setGenerating(false); setGenProgress(''); }
+  }
+
+  async function handleGenerateArticles() {
+    if (selectedTopics.size === 0) return;
+    setGeneratingArticles(true);
+    setError('');
+    setGenProgress('');
+    const topicIds = Array.from(selectedTopics);
+    const total = topicIds.length * articlesPerTopic;
+    let completed = 0;
+    let failed = 0;
+    let quotaExhausted = false;
+    const generatedContentIds: string[] = [];
+
+    try {
+      for (let ti = 0; ti < topicIds.length && !quotaExhausted; ti++) {
+        const tid = topicIds[ti];
+        const topicObj = topics.find(t => t.id === tid);
+        const topicLabel = topicObj?.title?.slice(0, 20) || `话题${ti + 1}`;
+
+        for (let ai = 0; ai < articlesPerTopic; ai++) {
+          setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — LLM 写作中...`);
+
+          try {
+            const data = await apiFetch<{ jobId: string }>('/content/generate', {
+              method: 'POST',
+              body: { topicId: tid },
+            });
+            sessionStorage.setItem(ARTICLE_JOB_KEY, JSON.stringify({ jobId: data.jobId, completed, total }));
+
+            let jobDone = false;
+            let lastProgress = 0;
+            let jobResult: { contentId?: string } | null = null;
+            
+            for (let attempts = 0; attempts < 180; attempts++) {
+              await new Promise((r) => setTimeout(r, 2000));
+              try {
+                const job = await apiFetch<{ status: string; progress: number; error?: string; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
+                lastProgress = job.progress ?? 0;
+                if (lastProgress < 30) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 准备上下文...`);
+                else if (lastProgress < 70) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — LLM 写作中...`);
+                else setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 即将完成...`);
+
+                if (job.status === 'completed') {
+                  completed++;
+                  jobDone = true;
+                  if (job.result?.contentId) {
+                    generatedContentIds.push(job.result.contentId);
+                  }
+                  break;
+                }
+                if (job.status === 'failed') {
+                  if (lastProgress >= 70) { completed++; } else { failed++; }
+                  jobDone = true;
+                  break;
+                }
+              } catch {}
+            }
+
+            if (!jobDone) {
+              for (let retry = 0; retry < 10; retry++) {
+                await new Promise((r) => setTimeout(r, 3000));
+                try {
+                  const finalCheck = await apiFetch<{ status: string; progress: number; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
+                  if (finalCheck.status === 'completed') {
+                    completed++;
+                    jobDone = true;
+                    if (finalCheck.result?.contentId) {
+                      generatedContentIds.push(finalCheck.result.contentId);
+                    }
+                    break;
+                  }
+                  if (finalCheck.status === 'failed') {
+                    if ((finalCheck.progress ?? 0) >= 70) { completed++; jobDone = true; }
+                    else { failed++; jobDone = true; }
+                    break;
+                  }
+                } catch {}
+              }
+            }
+            
+            if (!jobDone) {
+              if (lastProgress >= 70) { completed++; } else { failed++; }
+            }
+          } catch (err: any) {
+            const msg = err.message || '';
+            if (msg.includes('配额') || msg.includes('4003')) {
+              quotaExhausted = true;
+              setError(`配额不足，已成功生成 ${completed} 篇，剩余 ${total - completed} 篇未生成。请升级套餐后继续。`);
+              break;
+            }
+            failed++;
+          }
+        }
+      }
+
+      sessionStorage.removeItem(ARTICLE_JOB_KEY);
+      if (completed > 0 && mountedRef.current) {
+        setGenProgress(`生成完成！成功 ${completed} 篇${failed > 0 ? `，失败 ${failed} 篇` : ''}，正在跳转...`);
+        sessionStorage.setItem('just_generated_articles', String(completed));
+        sessionStorage.removeItem('last_viewed_content');
+        if (generatedContentIds.length > 0) {
+          sessionStorage.setItem('just_generated_content_ids', JSON.stringify(generatedContentIds));
+        }
+        if (quotaExhausted) {
+          sessionStorage.setItem('gen_warning', `配额不足，本次成功生成 ${completed}/${total} 篇，升级套餐可生成更多`);
+        }
+        await new Promise(r => setTimeout(r, 1500));
+        if (mountedRef.current) router.push('/content');
+      } else if (quotaExhausted) {
+        // error already set above
+      } else {
+        setError(`全部 ${total} 篇文章生成失败，请检查 LLM 服务是否正常`);
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setGeneratingArticles(false);
+      setGenProgress('');
+      sessionStorage.removeItem(ARTICLE_JOB_KEY);
+    }
+  }
+
+  function toggleTopic(id: string) {
+    setSelectedTopics(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    if (selectedTopics.size === topics.length) {
+      setSelectedTopics(new Set());
+    } else {
+      setSelectedTopics(new Set(topics.map(t => t.id)));
+    }
+  }
+
+  if (loading) return <div className="flex items-center justify-center min-h-[400px] text-muted-foreground">加载中...</div>;
+
+  return (
+    <>
+    {showUpgrade && <UpgradeModal onClose={() => setShowUpgrade(false)} />}
+    <div className="max-w-[900px] mx-auto space-y-6">
+      <div>
+        <h1 className="text-lg font-bold text-foreground flex items-center gap-2">
+          <FileEdit size={20} className="text-foreground" /> 生成文章
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">选择转化目标和话题，批量生成GEO优化文章</p>
+      </div>
+
+      <div className="p-3 rounded-lg bg-muted/50 border border-border text-xs text-muted-foreground leading-relaxed space-y-1">
+        <p><span className="text-foreground font-medium">话题</span> = 文章的选题方向。AI 会根据蒸馏关键词生成话题，每个话题标题都包含你选的关键词。</p>
+        <p><span className="text-foreground font-medium">生成文章</span>时，AI 会把企业名称、产品、行业、关键词、知识库内容全部融合写入，自动完成品牌植入和 SEO 优化。</p>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">
+          <AlertCircle size={14} /> {error}
+        </div>
+      )}
+
+      {/* 步骤指示器 */}
+      <div className="flex items-center gap-4">
+        {[
+          { n: 1, label: '选择转化目标' },
+          { n: 2, label: '生成/选择话题' },
+          { n: 3, label: '创建生成任务' },
+        ].map((s, i, arr) => (
+          <div key={s.n} className="flex items-center gap-2">
+            <div className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${
+              step >= s.n ? 'bg-foreground text-background' : 'bg-muted/80 text-muted-foreground'
+            }`}>
+              {step > s.n ? <Check size={14} /> : s.n}
+            </div>
+            <span className={`text-sm ${step >= s.n ? 'text-foreground font-medium' : 'text-muted-foreground'}`}>{s.label}</span>
+            {i < arr.length - 1 && <ArrowRight size={14} className="text-muted-foreground/60 ml-2" />}
+          </div>
+        ))}
+      </div>
+
+      {/* Step 1: 选择转化目标（产品） */}
+      {step === 1 && (
+        <div className="bg-card rounded-lg border border-border p-6 space-y-4">
+          <h2 className="text-sm font-bold text-foreground">选择转化目标</h2>
+          {products.length === 0 ? (
+            <div className="text-center py-8">
+              <p className="text-sm text-muted-foreground mb-3">尚未添加转化目标</p>
+              <Link href="/company" className="text-sm text-foreground hover:text-foreground">去添加 &rarr;</Link>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {products.map(p => (
+                  <button
+                    key={p.id}
+                    onClick={() => setSelectedProduct(p.id)}
+                    className={`text-left p-4 rounded-lg border-2 transition-colors cursor-pointer ${
+                      selectedProduct === p.id ? 'border-foreground bg-muted' : 'border-border hover:border-border'
+                    }`}
+                  >
+                    <span className="text-sm font-medium text-foreground">{p.name}</span>
+                  </button>
+                ))}
+              </div>
+
+              {incomingKeywords.length > 0 && (
+                <div className="p-4 bg-muted border border-foreground/20 rounded-lg space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                    <KeyRound size={14} />
+                    已从蒸馏页带入 {incomingKeywords.length} 个关键词
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {incomingKeywords.map(kw => (
+                      <span key={kw.id} className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md bg-card border border-foreground/20 text-foreground">
+                        {kw.keyword}
+                        {kw.score != null && (
+                          <span className={`text-[10px] font-medium ${kw.score >= 0.8 ? 'text-emerald-600' : kw.score >= 0.6 ? 'text-amber-600' : 'text-muted-foreground'}`}>
+                            {(kw.score * 100).toFixed(0)}分
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-xs text-foreground">这些关键词将用于生成话题和文章内容</p>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setStep(2)}
+                  disabled={!selectedProduct}
+                  className="px-5 py-2 text-sm text-background bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  下一步
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Step 2: 选择话题 */}
+      {step === 2 && (
+        <div className="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-foreground">选择话题（蒸馏结果）</h2>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setStep(1)} className="text-xs text-muted-foreground hover:text-muted-foreground cursor-pointer">上一步</button>
+              <button
+                onClick={handleGenerateTopics}
+                disabled={generating}
+                className="px-3 py-1.5 text-xs text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1"
+              >
+                {generating && <Loader2 size={12} className="animate-spin" />}
+                {generating ? 'AI生成中...' : '生成新话题'}
+              </button>
+            </div>
+          </div>
+
+          {incomingKeywords.length > 0 && (
+            <div className="p-4 bg-muted border border-foreground/20 rounded-lg space-y-2">
+              <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                <KeyRound size={14} />
+                已从蒸馏页带入 {incomingKeywords.length} 个关键词
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {incomingKeywords.map(kw => (
+                  <span key={kw.id} className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md bg-card border border-foreground/20 text-foreground">
+                    {kw.keyword}
+                    {kw.score != null && (
+                      <span className={`text-[10px] font-medium ${kw.score >= 0.8 ? 'text-emerald-600' : kw.score >= 0.6 ? 'text-amber-600' : 'text-muted-foreground'}`}>
+                        {(kw.score * 100).toFixed(0)}分
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {genProgress && generating && (
+            <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600">
+              <Loader2 size={14} className="animate-spin flex-shrink-0 text-emerald-500" />
+              <div className="flex flex-col">
+                <span>{genProgress}</span>
+                <span className="text-xs text-emerald-600/80">预计 1-3 分钟，请稍等。</span>
+              </div>
+            </div>
+          )}
+
+          {topics.length === 0 && !generating ? (
+            <div className="text-center py-8">
+              <p className="text-sm text-muted-foreground">暂无话题，请先点击「生成新话题」或到「关键词蒸馏」页蒸馏关键词</p>
+            </div>
+          ) : topics.length > 0 ? (
+            <>
+              <div className="flex items-center gap-2 mb-2">
+                <button onClick={toggleAll} className="text-xs text-foreground hover:text-foreground cursor-pointer">
+                  {selectedTopics.size === topics.length ? '取消全选' : '全选'}
+                </button>
+                <span className="text-xs text-muted-foreground">已选 {selectedTopics.size}/{topics.length}</span>
+              </div>
+              <div className="space-y-2 max-h-[400px] overflow-y-auto">
+                {topics.map(t => (
+                  <div
+                    key={t.id}
+                    onClick={() => toggleTopic(t.id)}
+                    className={`p-3 rounded-lg border cursor-pointer transition-colors ${
+                      selectedTopics.has(t.id) ? 'border-foreground bg-muted' : 'border-border hover:border-border'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${
+                        selectedTopics.has(t.id) ? 'border-foreground bg-foreground text-background' : 'border-border'
+                      }`}>
+                        {selectedTopics.has(t.id) && <Check size={12} className="text-background" />}
+                      </div>
+                      <div className="flex-1">
+                        <h3 className="text-sm font-medium text-foreground">{t.title}</h3>
+                        <div className="flex items-center gap-2 mt-1">
+                          {t.angle && <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted/80 text-muted-foreground">{angleLabels[t.angle] || t.angle}</span>}
+                          {t.estimatedScore != null && <span className="text-[10px] text-muted-foreground">预估分 {(t.estimatedScore * 100).toFixed(0)}</span>}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setStep(3)}
+                  disabled={selectedTopics.size === 0}
+                  className="px-5 py-2 text-sm text-background bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  下一步
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {/* Step 3: 创建生成任务 */}
+      {step === 3 && (
+        <div className="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-foreground">创建生成任务</h2>
+            <button onClick={() => setStep(2)} className="text-xs text-muted-foreground hover:text-muted-foreground cursor-pointer">上一步</button>
+          </div>
+
+          <div className="space-y-3">
+            <div className="p-3 bg-muted rounded-lg text-sm text-muted-foreground space-y-1.5">
+              <p>已选择 <span className="font-bold text-foreground">{selectedTopics.size}</span> 个话题</p>
+              <div className="flex flex-wrap gap-1.5">
+                {topics.filter(t => selectedTopics.has(t.id)).map(t => (
+                  <span key={t.id} className="text-xs px-2 py-0.5 rounded bg-card border border-border text-foreground">{t.title}</span>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-sm text-muted-foreground block mb-1">每个话题生成文章数</label>
+              <select
+                value={articlesPerTopic}
+                onChange={e => setArticlesPerTopic(Number(e.target.value))}
+                className="px-3 py-2 rounded-lg border border-border bg-card text-foreground text-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-foreground/20"
+              >
+                {[1, 2, 3, 5].map(n => (
+                  <option key={n} value={n} className="bg-card text-foreground">
+                    {n} 篇
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="p-3 bg-muted rounded-lg text-sm text-foreground">
+              将生成 <span className="font-bold">{selectedTopics.size * articlesPerTopic}</span> 篇文章，系统自动执行GEO质量检查
+            </div>
+          </div>
+
+          {genProgress && (
+            <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600">
+              <Loader2 size={14} className="animate-spin flex-shrink-0 text-emerald-500" />
+              <div className="flex flex-col">
+                <span>{genProgress}</span>
+                <span className="text-xs text-emerald-600/80">预计 1-3 分钟，请稍等。</span>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              onClick={handleGenerateArticles}
+              disabled={generatingArticles}
+              className="px-6 py-2.5 text-sm text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+            >
+              {generatingArticles && <Loader2 size={14} className="animate-spin" />}
+              {generatingArticles ? '生成中...' : '创建任务'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+    </>
+  );
+}
+
+
+
