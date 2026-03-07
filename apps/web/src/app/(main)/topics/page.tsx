@@ -367,12 +367,14 @@ export default function GenerateArticlePage() {
             let jobResult: { contentId?: string } | null = null;
             
             let pollErrors = 0;
+            let debugInfo = '';
             for (let attempts = 0; attempts < 180; attempts++) {
               await new Promise((r) => setTimeout(r, 2000));
               try {
                 const job = await apiFetch<{ status: string; progress: number; error?: string; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
                 pollErrors = 0;
                 lastProgress = job.progress ?? 0;
+                debugInfo = `轮询#${attempts+1}: status=${job.status} progress=${lastProgress}`;
                 if (lastProgress < 30) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 准备上下文...`);
                 else if (lastProgress < 70) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — LLM 写作中...`);
                 else setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 即将完成...`);
@@ -392,6 +394,8 @@ export default function GenerateArticlePage() {
                 }
               } catch (pollErr: any) {
                 pollErrors++;
+                debugInfo = `轮询#${attempts+1} 错误: ${pollErr?.message?.slice(0, 80)}`;
+                setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — ${debugInfo}`);
                 console.warn(`[轮询] 第${attempts+1}次失败:`, pollErr?.message);
                 if (pollErrors >= 5) {
                   await new Promise((r) => setTimeout(r, 5000));
@@ -428,11 +432,13 @@ export default function GenerateArticlePage() {
             }
           } catch (err: any) {
             const msg = err.message || '';
+            console.error(`[文章生成] 异常:`, msg);
             if (msg.includes('配额') || msg.includes('4003')) {
               quotaExhausted = true;
               setError(`配额不足，已成功生成 ${completed} 篇，剩余 ${total - completed} 篇未生成。请升级套餐后继续。`);
               break;
             }
+            setError(`生成失败: ${msg}`);
             failed++;
           }
         }
