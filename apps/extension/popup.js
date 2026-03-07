@@ -76,24 +76,77 @@ function renderTasks(tasks) {
         <span>${t.accountDisplayName || '默认账号'}</span>
       </div>
       <div class="task-actions">
-        <button class="task-btn exec" onclick="handleExec('${t.publicationId}', '${t.platform}')">执行发布</button>
-        <button class="task-btn skip" onclick="handleSkip('${t.publicationId}')">跳过</button>
+        <button class="task-btn exec" data-pub-id="${t.publicationId}" data-platform="${t.platform}">执行发布</button>
+        <button class="task-btn skip" data-skip-id="${t.publicationId}">跳过</button>
       </div>
     </div>
   `).join('');
+
+  list.querySelectorAll('.task-btn.exec').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      handleExec(btn.dataset.pubId, btn.dataset.platform);
+    });
+  });
+  list.querySelectorAll('.task-btn.skip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      handleSkip(btn.dataset.skipId);
+    });
+  });
 }
+
+const PUBLISH_URLS = {
+  zhihu: 'https://zhuanlan.zhihu.com/write',
+  sohu: 'https://mp.sohu.com/mpfe/v3/main/new-article',
+  toutiao: 'https://mp.toutiao.com/profile_v4/graphic/publish',
+  xiaohongshu: 'https://creator.xiaohongshu.com/publish/publish',
+  baijiahao: 'https://baijiahao.baidu.com/builder/rc/edit',
+  csdn: 'https://mp.csdn.net/mp_blog/creation/editor',
+};
 
 async function handleExec(pubId, platform) {
   showMsg('正在领取任务...', 'ok');
 
-  chrome.runtime.sendMessage({ type: 'EXEC_TASK', publicationId: pubId, platform }, (res) => {
-    if (res?.ok) {
-      showMsg('已开启一键自动发布，若遇风控会提示你手动确认', 'ok');
-      setTimeout(() => loadTasks(), 1000);
-    } else {
-      showMsg('执行失败: ' + (res?.error || '未知错误'), 'err');
+  try {
+    const taskRes = await fetch(`${currentApiBase}/extension/plugin/task/${pubId}`, {
+      headers: { 'X-Extension-Token': currentToken },
+    });
+    const taskJson = await taskRes.json();
+    if (!taskJson.success || !taskJson.data) {
+      showMsg('获取任务详情失败', 'err');
+      return;
     }
-  });
+    const task = taskJson.data;
+
+    await fetch(`${currentApiBase}/extension/plugin/ack-task`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Extension-Token': currentToken },
+      body: JSON.stringify({ publicationId: pubId }),
+    });
+
+    const pubPlatform = platform || task.platform;
+    await chrome.storage.local.set({
+      activePublishTask: {
+        publicationId: pubId,
+        platform: pubPlatform,
+        title: task.title || '',
+        content: task.content || '',
+        contentHtml: task.contentHtml || '',
+        createdAt: Date.now(),
+      },
+    });
+
+    const url = PUBLISH_URLS[pubPlatform] || PUBLISH_URLS['zhihu'];
+    await chrome.tabs.create({ url });
+
+    const stored = await chrome.storage.local.get('pendingTasks');
+    const remaining = (stored.pendingTasks || []).filter((t) => t.publicationId !== pubId);
+    await chrome.storage.local.set({ pendingTasks: remaining });
+
+    showMsg('已开启自动发布，请等待页面加载后自动填充', 'ok');
+    setTimeout(() => loadTasks(), 1000);
+  } catch (err) {
+    showMsg('执行失败: ' + err.message, 'err');
+  }
 }
 
 function handleSkip(pubId) {

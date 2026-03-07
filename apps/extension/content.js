@@ -120,14 +120,28 @@
     if (autoPublishStarted) return;
 
     try {
-      const taskRes = await sendMessage({
-        type: 'GET_ACTIVE_PUBLISH_TASK',
-        platform,
-      });
-      if (!taskRes?.ok || !taskRes?.data) return;
-      autoPublishStarted = true;
+      let task = null;
 
-      const task = taskRes.data;
+      const stored = await chrome.storage.local.get('activePublishTask');
+      if (stored.activePublishTask && stored.activePublishTask.platform === platform) {
+        const age = Date.now() - (stored.activePublishTask.createdAt || 0);
+        if (age < 15 * 60 * 1000) {
+          task = stored.activePublishTask;
+          await chrome.storage.local.remove('activePublishTask');
+          console.log('[智荐通] 从 storage 获取到发布任务:', task.title?.slice(0, 30));
+        }
+      }
+
+      if (!task) {
+        const taskRes = await sendMessage({
+          type: 'GET_ACTIVE_PUBLISH_TASK',
+          platform,
+        });
+        if (!taskRes?.ok || !taskRes?.data) return;
+        task = taskRes.data;
+      }
+
+      autoPublishStarted = true;
       const login = detectLogin(platform);
       if (!login.loggedIn) {
         await sendMessage({
@@ -261,8 +275,20 @@
       if (btn.disabled) continue;
       if (!isVisible(btn)) continue;
       btn.click();
+      console.log('[智荐通] 点击发布按钮:', selector);
       return true;
     }
+
+    const allBtns = document.querySelectorAll('button');
+    for (const btn of allBtns) {
+      const text = btn.textContent?.trim();
+      if (text === '发布' && !btn.disabled && isVisible(btn)) {
+        btn.click();
+        console.log('[智荐通] 通过文本匹配点击发布按钮');
+        return true;
+      }
+    }
+    console.warn('[智荐通] 未找到发布按钮');
     return false;
   }
 
@@ -308,7 +334,7 @@
       zhihu: {
         titleSelectors: ['input[placeholder="请输入标题（建议30字以内）"]', ...common.titleSelectors],
         editorSelectors: ['.DraftEditor-root [contenteditable="true"]', '.RichTextEditor [contenteditable="true"]', ...common.editorSelectors],
-        publishSelectors: ['button[class*="Publish"]', 'button.Button--primary', ...common.publishSelectors],
+        publishSelectors: ['button.PublishPanel-stepOneBtn', 'button[class*="Publish"]', 'button.Button--primary', ...common.publishSelectors],
       },
       sohu: common,
       toutiao: common,
