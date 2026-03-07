@@ -43,7 +43,6 @@ export default function ContentPage() {
   const [justGenerated, setJustGenerated] = useState<number>(0);
   const [genWarning, setGenWarning] = useState('');
   const [justGeneratedIds, setJustGeneratedIds] = useState<string[]>([]);
-  const [latestGeneratedId, setLatestGeneratedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getUser()) { router.replace('/login'); return; }
@@ -63,11 +62,6 @@ export default function ContentPage() {
         setJustGeneratedIds(JSON.parse(jgIds));
       } catch {}
       sessionStorage.removeItem('just_generated_content_ids');
-    }
-    const latestId = sessionStorage.getItem('latest_generated_content_id');
-    if (latestId) {
-      setLatestGeneratedId(latestId);
-      sessionStorage.removeItem('latest_generated_content_id');
     }
     const lvId = sessionStorage.getItem('last_viewed_content');
     if (lvId) setLastViewedId(lvId);
@@ -199,9 +193,9 @@ export default function ContentPage() {
       {error && <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">{error}</div>}
 
       {justGenerated > 0 && (
-        <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600 flex items-center justify-between">
-          <span className="font-medium">🎉 成功生成 {justGenerated} 篇文章！最新文章已高亮显示。</span>
-          <button onClick={() => { setJustGenerated(0); setLatestGeneratedId(null); }} className="text-xs text-emerald-600/60 hover:text-emerald-600 cursor-pointer">关闭</button>
+        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600 flex items-center justify-between">
+          <span>成功生成 {justGenerated} 篇文章，最新文章已排在最前面</span>
+          <button onClick={() => setJustGenerated(0)} className="text-xs text-emerald-600/60 hover:text-emerald-600 cursor-pointer">关闭</button>
         </div>
       )}
 
@@ -252,30 +246,18 @@ export default function ContentPage() {
           {filtered.map((item, idx) => {
             const keywords = getAllKeywords(item.topicKeywords);
             const isNew = justGeneratedIds.length > 0 ? justGeneratedIds.includes(item.id) : (justGenerated > 0 && idx < justGenerated);
-            const isLatest = item.id === latestGeneratedId;
             const isViewed = item.id === lastViewedId;
-            const highlight = isLatest
-              ? 'border-emerald-500 ring-2 ring-emerald-300 bg-emerald-50/50 shadow-md'
-              : isNew
-                ? 'border-emerald-400 ring-2 ring-emerald-200 bg-emerald-50/30'
-                : isViewed ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-border hover:border-border';
+            const highlight = isNew ? 'border-emerald-400 ring-2 ring-emerald-200 bg-emerald-50/30' : isViewed ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-border hover:border-border';
             return (
-              <div
-                key={item.id}
-                ref={isLatest ? (el) => { if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } : undefined}
-                className={`p-4 bg-card border rounded-lg transition-colors ${highlight}`}
-              >
+              <div key={item.id} className={`p-4 bg-card border rounded-lg transition-colors ${highlight}`}>
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <h3 className="text-sm font-medium text-foreground truncate">{item.title}</h3>
-                      {isLatest && (
-                        <span className="text-[10px] text-white bg-emerald-500 px-2 py-0.5 rounded font-medium flex-shrink-0 animate-pulse">✨ 最新生成</span>
-                      )}
-                      {isNew && !isLatest && (
+                      {isNew && (
                         <span className="text-[10px] text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded flex-shrink-0">新生成</span>
                       )}
-                      {isViewed && !isNew && !isLatest && (
+                      {isViewed && !isNew && (
                         <span className="text-[10px] text-indigo-500 bg-indigo-500/10 px-1.5 py-0.5 rounded flex-shrink-0">
                           上次查看{lastVersionLabel ? ` · ${lastVersionLabel}` : ''}
                         </span>

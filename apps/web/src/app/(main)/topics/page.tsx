@@ -91,7 +91,6 @@ export default function GenerateArticlePage() {
   const [incomingKeywords, setIncomingKeywords] = useState<SelectedKeyword[]>([]);
   const [distillQuota, setDistillQuota] = useState<QuotaInfo | null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);
-  const [successMsg, setSuccessMsg] = useState('');
   const [engines, setEngines] = useState<{ engineKey: string; engineName: string; publishAdvice: string; platformWeights: Record<string, number> | null }[]>([]);
   const [selectedEngine, setSelectedEngine] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState('');
@@ -341,40 +340,21 @@ export default function GenerateArticlePage() {
           setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — LLM 写作中...`);
 
           try {
-            let data: { jobId: string } | null = null;
-            for (let genRetry = 0; genRetry < 3; genRetry++) {
-              try {
-                data = await apiFetch<{ jobId: string }>('/content/generate', {
-                  method: 'POST',
-                  body: { topicId: tid },
-                });
-                break;
-              } catch (genErr: any) {
-                console.warn(`[生成] 第${genRetry+1}次调用失败:`, genErr?.message);
-                if (genRetry < 2) {
-                  setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 等待服务恢复...`);
-                  await new Promise((r) => setTimeout(r, 5000));
-                } else {
-                  throw genErr;
-                }
-              }
-            }
-            if (!data) throw new Error('创建生成任务失败');
+            const data = await apiFetch<{ jobId: string }>('/content/generate', {
+              method: 'POST',
+              body: { topicId: tid },
+            });
             sessionStorage.setItem(ARTICLE_JOB_KEY, JSON.stringify({ jobId: data.jobId, completed, total }));
 
             let jobDone = false;
             let lastProgress = 0;
             let jobResult: { contentId?: string } | null = null;
             
-            let pollErrors = 0;
-            let debugInfo = '';
             for (let attempts = 0; attempts < 180; attempts++) {
               await new Promise((r) => setTimeout(r, 2000));
               try {
                 const job = await apiFetch<{ status: string; progress: number; error?: string; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
-                pollErrors = 0;
                 lastProgress = job.progress ?? 0;
-                debugInfo = `轮询#${attempts+1}: status=${job.status} progress=${lastProgress}`;
                 if (lastProgress < 30) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 准备上下文...`);
                 else if (lastProgress < 70) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — LLM 写作中...`);
                 else setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 即将完成...`);
@@ -392,19 +372,11 @@ export default function GenerateArticlePage() {
                   jobDone = true;
                   break;
                 }
-              } catch (pollErr: any) {
-                pollErrors++;
-                debugInfo = `轮询#${attempts+1} 错误: ${pollErr?.message?.slice(0, 80)}`;
-                setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — ${debugInfo}`);
-                console.warn(`[轮询] 第${attempts+1}次失败:`, pollErr?.message);
-                if (pollErrors >= 5) {
-                  await new Promise((r) => setTimeout(r, 5000));
-                }
-              }
+              } catch {}
             }
 
             if (!jobDone) {
-              for (let retry = 0; retry < 15; retry++) {
+              for (let retry = 0; retry < 10; retry++) {
                 await new Promise((r) => setTimeout(r, 3000));
                 try {
                   const finalCheck = await apiFetch<{ status: string; progress: number; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
@@ -421,9 +393,7 @@ export default function GenerateArticlePage() {
                     else { failed++; jobDone = true; }
                     break;
                   }
-                } catch (retryErr: any) {
-                  console.warn(`[重试轮询] 第${retry+1}次失败:`, retryErr?.message);
-                }
+                } catch {}
               }
             }
             
@@ -432,13 +402,11 @@ export default function GenerateArticlePage() {
             }
           } catch (err: any) {
             const msg = err.message || '';
-            console.error(`[文章生成] 异常:`, msg);
             if (msg.includes('配额') || msg.includes('4003')) {
               quotaExhausted = true;
               setError(`配额不足，已成功生成 ${completed} 篇，剩余 ${total - completed} 篇未生成。请升级套餐后继续。`);
               break;
             }
-            setError(`生成失败: ${msg}`);
             failed++;
           }
         }
@@ -446,18 +414,16 @@ export default function GenerateArticlePage() {
 
       sessionStorage.removeItem(ARTICLE_JOB_KEY);
       if (completed > 0 && mountedRef.current) {
-        setGenProgress('');
-        setSuccessMsg(`🎉 成功生成 ${completed} 篇文章${failed > 0 ? `，${failed} 篇失败` : ''}！即将跳转到文章管理...`);
+        setGenProgress(`生成完成！成功 ${completed} 篇${failed > 0 ? `，失败 ${failed} 篇` : ''}，正在跳转...`);
         sessionStorage.setItem('just_generated_articles', String(completed));
         sessionStorage.removeItem('last_viewed_content');
         if (generatedContentIds.length > 0) {
           sessionStorage.setItem('just_generated_content_ids', JSON.stringify(generatedContentIds));
-          sessionStorage.setItem('latest_generated_content_id', generatedContentIds[generatedContentIds.length - 1]);
         }
         if (quotaExhausted) {
           sessionStorage.setItem('gen_warning', `配额不足，本次成功生成 ${completed}/${total} 篇，升级套餐可生成更多`);
         }
-        await new Promise(r => setTimeout(r, 2500));
+        await new Promise(r => setTimeout(r, 1500));
         if (mountedRef.current) router.push('/content');
       } else if (quotaExhausted) {
         // error already set above
@@ -506,12 +472,6 @@ export default function GenerateArticlePage() {
         <p><span className="text-foreground font-medium">话题</span> = 文章的选题方向。AI 会根据蒸馏关键词生成话题，每个话题标题都包含你选的关键词。</p>
         <p><span className="text-foreground font-medium">生成文章</span>时，AI 会把企业名称、产品、行业、关键词、知识库内容全部融合写入，自动完成品牌植入和 SEO 优化。</p>
       </div>
-
-      {successMsg && (
-        <div className="flex items-center gap-2 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600 font-medium animate-pulse">
-          <Check size={16} className="flex-shrink-0" /> {successMsg}
-        </div>
-      )}
 
       {error && (
         <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">
