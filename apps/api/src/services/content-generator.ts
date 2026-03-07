@@ -333,10 +333,10 @@ ${extraInstructions ? `- 额外要求：${extraInstructions}` : ''}
 
     await prisma.job.update({ where: { id: jobId }, data: { progress: 30 } });
 
-    const engineTokenBoost: Record<string, number> = { deepseek: 10000, kimi: 12000, yuanbao: 10000, zhipu: 10000 };
+    const engineTokenBoost: Record<string, number> = { deepseek: 8000, kimi: 8000, yuanbao: 8000, zhipu: 8000 };
     const effectiveMaxTokens = topic.targetEngine && engineTokenBoost[topic.targetEngine]
-      ? engineTokenBoost[topic.targetEngine]
-      : wcCfg.tokens + 1000;
+      ? Math.min(engineTokenBoost[topic.targetEngine], 8192)
+      : Math.min(wcCfg.tokens + 1000, 8192);
 
     const result = await callLLM({
       messages: [

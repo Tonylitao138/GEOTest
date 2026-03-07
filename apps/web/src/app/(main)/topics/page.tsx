@@ -341,20 +341,37 @@ export default function GenerateArticlePage() {
           setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — LLM 写作中...`);
 
           try {
-            const data = await apiFetch<{ jobId: string }>('/content/generate', {
-              method: 'POST',
-              body: { topicId: tid },
-            });
+            let data: { jobId: string } | null = null;
+            for (let genRetry = 0; genRetry < 3; genRetry++) {
+              try {
+                data = await apiFetch<{ jobId: string }>('/content/generate', {
+                  method: 'POST',
+                  body: { topicId: tid },
+                });
+                break;
+              } catch (genErr: any) {
+                console.warn(`[生成] 第${genRetry+1}次调用失败:`, genErr?.message);
+                if (genRetry < 2) {
+                  setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 等待服务恢复...`);
+                  await new Promise((r) => setTimeout(r, 5000));
+                } else {
+                  throw genErr;
+                }
+              }
+            }
+            if (!data) throw new Error('创建生成任务失败');
             sessionStorage.setItem(ARTICLE_JOB_KEY, JSON.stringify({ jobId: data.jobId, completed, total }));
 
             let jobDone = false;
             let lastProgress = 0;
             let jobResult: { contentId?: string } | null = null;
             
+            let pollErrors = 0;
             for (let attempts = 0; attempts < 180; attempts++) {
               await new Promise((r) => setTimeout(r, 2000));
               try {
                 const job = await apiFetch<{ status: string; progress: number; error?: string; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
+                pollErrors = 0;
                 lastProgress = job.progress ?? 0;
                 if (lastProgress < 30) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 准备上下文...`);
                 else if (lastProgress < 70) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — LLM 写作中...`);
@@ -373,11 +390,17 @@ export default function GenerateArticlePage() {
                   jobDone = true;
                   break;
                 }
-              } catch {}
+              } catch (pollErr: any) {
+                pollErrors++;
+                console.warn(`[轮询] 第${attempts+1}次失败:`, pollErr?.message);
+                if (pollErrors >= 5) {
+                  await new Promise((r) => setTimeout(r, 5000));
+                }
+              }
             }
 
             if (!jobDone) {
-              for (let retry = 0; retry < 10; retry++) {
+              for (let retry = 0; retry < 15; retry++) {
                 await new Promise((r) => setTimeout(r, 3000));
                 try {
                   const finalCheck = await apiFetch<{ status: string; progress: number; result?: { contentId?: string } }>(`/jobs/${data.jobId}`);
@@ -394,7 +417,9 @@ export default function GenerateArticlePage() {
                     else { failed++; jobDone = true; }
                     break;
                   }
-                } catch {}
+                } catch (retryErr: any) {
+                  console.warn(`[重试轮询] 第${retry+1}次失败:`, retryErr?.message);
+                }
               }
             }
             
