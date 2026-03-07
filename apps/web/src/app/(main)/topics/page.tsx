@@ -91,6 +91,7 @@ export default function GenerateArticlePage() {
   const [incomingKeywords, setIncomingKeywords] = useState<SelectedKeyword[]>([]);
   const [distillQuota, setDistillQuota] = useState<QuotaInfo | null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
   const [engines, setEngines] = useState<{ engineKey: string; engineName: string; publishAdvice: string; platformWeights: Record<string, number> | null }[]>([]);
   const [selectedEngine, setSelectedEngine] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState('');
@@ -414,16 +415,18 @@ export default function GenerateArticlePage() {
 
       sessionStorage.removeItem(ARTICLE_JOB_KEY);
       if (completed > 0 && mountedRef.current) {
-        setGenProgress(`生成完成！成功 ${completed} 篇${failed > 0 ? `，失败 ${failed} 篇` : ''}，正在跳转...`);
+        setGenProgress('');
+        setSuccessMsg(`🎉 成功生成 ${completed} 篇文章${failed > 0 ? `，${failed} 篇失败` : ''}！即将跳转到文章管理...`);
         sessionStorage.setItem('just_generated_articles', String(completed));
         sessionStorage.removeItem('last_viewed_content');
         if (generatedContentIds.length > 0) {
           sessionStorage.setItem('just_generated_content_ids', JSON.stringify(generatedContentIds));
+          sessionStorage.setItem('latest_generated_content_id', generatedContentIds[generatedContentIds.length - 1]);
         }
         if (quotaExhausted) {
           sessionStorage.setItem('gen_warning', `配额不足，本次成功生成 ${completed}/${total} 篇，升级套餐可生成更多`);
         }
-        await new Promise(r => setTimeout(r, 1500));
+        await new Promise(r => setTimeout(r, 2500));
         if (mountedRef.current) router.push('/content');
       } else if (quotaExhausted) {
         // error already set above
@@ -472,6 +475,12 @@ export default function GenerateArticlePage() {
         <p><span className="text-foreground font-medium">话题</span> = 文章的选题方向。AI 会根据蒸馏关键词生成话题，每个话题标题都包含你选的关键词。</p>
         <p><span className="text-foreground font-medium">生成文章</span>时，AI 会把企业名称、产品、行业、关键词、知识库内容全部融合写入，自动完成品牌植入和 SEO 优化。</p>
       </div>
+
+      {successMsg && (
+        <div className="flex items-center gap-2 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600 font-medium animate-pulse">
+          <Check size={16} className="flex-shrink-0" /> {successMsg}
+        </div>
+      )}
 
       {error && (
         <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">
