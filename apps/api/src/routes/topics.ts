@@ -9,6 +9,16 @@ export const topicRoutes = new Hono();
 
 topicRoutes.use('*', requireAuth);
 
+// GET /topics/engines — 获取可选的目标引擎列表（不含指令详情）
+topicRoutes.get('/engines', async (c) => {
+  const engines = await prisma.geoInstruction.findMany({
+    where: { enabled: true },
+    select: { engineKey: true, engineName: true, wordCountRange: true, publishAdvice: true, platformWeights: true },
+    orderBy: { engineKey: 'asc' },
+  });
+  return c.json({ success: true, data: engines });
+});
+
 const generateSchema = z.object({
   productId: z.string().uuid(),
   count: z.number().int().min(1).max(30).default(10),
@@ -103,14 +113,17 @@ topicRoutes.patch('/:id', requireRole('OWNER', 'OPERATOR'), async (c) => {
     return c.json({ success: false, error: { code: '1002', message: '选题不存在' } }, 404);
   }
 
+  const updateData: Record<string, unknown> = {};
+  if (body.title !== undefined) updateData.title = body.title;
+  if (body.keywords !== undefined) updateData.keywords = body.keywords;
+  if (body.angle !== undefined) updateData.angle = body.angle;
+  if (body.status !== undefined) updateData.status = body.status;
+  if (body.targetEngine !== undefined) updateData.targetEngine = body.targetEngine || null;
+  if (body.targetPlatform !== undefined) updateData.targetPlatform = body.targetPlatform || null;
+
   const updated = await prisma.topic.update({
     where: { id },
-    data: {
-      title: body.title,
-      keywords: body.keywords,
-      angle: body.angle,
-      status: body.status,
-    },
+    data: updateData,
   });
 
   return c.json({ success: true, data: updated });

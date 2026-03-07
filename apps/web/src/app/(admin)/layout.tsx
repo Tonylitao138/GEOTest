@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   Shield,
   Star,
+  ScrollText,
 } from 'lucide-react';
 import { getUser } from '@/lib/auth';
 
@@ -21,6 +22,7 @@ const ADMIN_MENU = [
   { title: '特殊账户', href: '/admin/special-accounts', icon: Star },
   { title: '订单管理', href: '/admin/orders', icon: CreditCard },
   { title: 'LLM 监控', href: '/admin/llm', icon: Cpu },
+  { title: 'GEO 指令', href: '/admin/geo-instructions', icon: ScrollText },
   { title: '系统信息', href: '/admin/system', icon: Database },
 ];
 

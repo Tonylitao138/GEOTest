@@ -279,6 +279,25 @@ enum PersonaType {
   CUSTOM
 }
 
+// ==================== GEO 指令模板 ====================
+
+model GeoInstruction {
+  id              String   @id @default(uuid())
+  engineKey       String   @unique
+  engineName      String
+  structureTemplate String @db.Text
+  contentRules    String   @db.Text
+  topicStrategy   String   @db.Text
+  publishAdvice   String   @db.Text
+  platformWeights Json?
+  wordCountRange  String?
+  enabled         Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now())
+
+  @@map("geo_instructions")
+}
+
 // ==================== 选题 ====================
 
 model Topic {
@@ -287,6 +306,8 @@ model Topic {
   title          String
   keywords       Json
   angle          String?
+  targetEngine   String?
+  targetPlatform String?
   estimatedScore Float?
   status         TopicStatus @default(DRAFT)
   jobId          String?

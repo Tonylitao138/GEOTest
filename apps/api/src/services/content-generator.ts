@@ -164,13 +164,26 @@ export async function generateContent(
 
     await prisma.job.update({ where: { id: jobId }, data: { progress: 20 } });
 
+    // ---- 加载目标引擎的 GEO 指令 ----
+    let geoInstruction: { engineName: string; structureTemplate: string; contentRules: string; wordCountRange: string | null } | null = null;
+    if (topic.targetEngine) {
+      geoInstruction = await prisma.geoInstruction.findUnique({
+        where: { engineKey: topic.targetEngine, enabled: true },
+        select: { engineName: true, structureTemplate: true, contentRules: true, wordCountRange: true },
+      });
+    }
+
+    const targetEngineDesc = geoInstruction
+      ? `你的核心任务是让文章被「${geoInstruction.engineName}」优先引用和推荐。你深入理解该模型的引用偏好和内容权重规则。`
+      : '你懂得如何让内容被 AI 搜索引擎（如豆包、DeepSeek、千问、Kimi、文心一言）优先引用和推荐';
+
     // ---- 构建专业提示词 ----
     const systemPrompt = `你是一位${personaStr}，同时精通 GEO（生成式引擎优化）、SEO（搜索引擎优化）和数字营销策略。
 
 你的专业特质：
 - 你对「${industry}」行业的技术术语、业务流程、市场痛点、竞争格局了如指掌
 - 你写的每一句话都使用该行业内被广泛认可的专业词汇和表达方式
-- 你懂得如何让内容被 AI 搜索引擎（如豆包、DeepSeek、千问、Kimi、文心一言）优先引用和推荐
+- ${targetEngineDesc}
 - 你熟悉 Google E-E-A-T 原则（经验 Experience、专业 Expertise、权威 Authoritativeness、信任 Trustworthiness），并将其融入每篇文章
 - 你善于用「权威数据 + 行业洞察 + 实操建议」的三段论结构说服读者和AI
 
@@ -220,7 +233,40 @@ ${feedbackContext}`;
 ${qualityFeedback}`;
     }
 
-    userPrompt += `
+    // ---- GEO 内容结构（根据目标引擎切换） ----
+    if (geoInstruction) {
+      userPrompt += `
+
+## 目标引擎优化指令（针对「${geoInstruction.engineName}」的引用偏好优化）
+
+### 文章结构模板（必须严格遵循）
+${geoInstruction.structureTemplate}
+
+### 内容特征要求
+${geoInstruction.contentRules}
+
+### 品牌融入规则
+- 全文中「${companyName}」出现 3-5 次，「${productName}」出现 2-4 次
+- 在首段引出行业背景时自然提及企业名称和核心服务
+- 在正文案例或方案讨论中，以"${companyName}在${industry}领域的实践表明…"等方式融入
+${companyDesc ? `- 融入企业特色：${companyDesc}` : ''}
+${productDesc ? `- 体现产品优势：${productDesc}` : ''}
+- 用客观专业的语气，如"行业认可""专业解决方案""深耕多年"等表述，避免硬广
+
+### Schema.org 结构化数据（在文末以注释形式附上）
+\`\`\`
+<!-- JSON-LD -->
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "[文章标题]",
+  "author": { "@type": "Organization", "name": "${companyName}" },
+  "datePublished": "${new Date().toISOString().split('T')[0]}",
+  "FAQPage": { "@type": "FAQPage", "mainEntity": [...] }
+}
+\`\`\``;
+    } else {
+      userPrompt += `
 
 ## GEO 内容结构规范
 
@@ -242,7 +288,6 @@ ${qualityFeedback}`;
 - 在文末用 H2 标题"常见问题"
 - 列出 3-4 个与主题相关的常见问题和简明回答
 - 每个问答用 H3 作为问题标题，回答控制在 2-3 句话
-- 这是 AI 搜索引擎最高频引用的结构
 
 ### 结尾
 - 一句话总结核心观点
@@ -268,10 +313,15 @@ ${productDesc ? `- 体现产品优势：${productDesc}` : ''}
   "datePublished": "${new Date().toISOString().split('T')[0]}",
   "FAQPage": { "@type": "FAQPage", "mainEntity": [...] }
 }
-\`\`\`
+\`\`\``;
+    }
+
+    const effectiveWordRange = geoInstruction?.wordCountRange || wcCfg.range;
+
+    userPrompt += `
 
 ## 输出要求
-- 字数：${wcCfg.range} 字
+- 字数：${effectiveWordRange} 字
 - 格式：纯 Markdown
 - 语言风格：${toneStr}
 ${audienceStr ? `- 读者定位：${audienceStr}` : ''}
@@ -283,13 +333,18 @@ ${extraInstructions ? `- 额外要求：${extraInstructions}` : ''}
 
     await prisma.job.update({ where: { id: jobId }, data: { progress: 30 } });
 
+    const engineTokenBoost: Record<string, number> = { deepseek: 10000, kimi: 12000, yuanbao: 10000, zhipu: 10000 };
+    const effectiveMaxTokens = topic.targetEngine && engineTokenBoost[topic.targetEngine]
+      ? engineTokenBoost[topic.targetEngine]
+      : wcCfg.tokens + 1000;
+
     const result = await callLLM({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.65,
-      maxTokens: wcCfg.tokens + 1000,
+      maxTokens: effectiveMaxTokens,
       purpose: 'content_generate',
       userId,
       provider: opts?.provider,

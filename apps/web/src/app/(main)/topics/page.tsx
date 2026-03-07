@@ -91,6 +91,9 @@ export default function GenerateArticlePage() {
   const [incomingKeywords, setIncomingKeywords] = useState<SelectedKeyword[]>([]);
   const [distillQuota, setDistillQuota] = useState<QuotaInfo | null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [engines, setEngines] = useState<{ engineKey: string; engineName: string; publishAdvice: string; platformWeights: Record<string, number> | null }[]>([]);
+  const [selectedEngine, setSelectedEngine] = useState('');
+  const [selectedPlatform, setSelectedPlatform] = useState('');
 
   const user = getUser();
   const isFree = user?.planType === 'FREE';
@@ -115,6 +118,7 @@ export default function GenerateArticlePage() {
     restoreTopicState();
     loadProducts().then(() => resumeJobs());
     loadDistillQuota();
+    loadEngines();
   }, [router]);
 
   function restoreTopicState() {
@@ -235,6 +239,13 @@ export default function GenerateArticlePage() {
   }
 
 
+  async function loadEngines() {
+    try {
+      const data = await apiFetch<{ engineKey: string; engineName: string; publishAdvice: string; platformWeights: Record<string, number> | null }[]>('/topics/engines');
+      setEngines(data);
+    } catch {}
+  }
+
   async function loadProducts() {
     try {
       const data = await apiFetch<Product[]>('/company/products');
@@ -301,6 +312,18 @@ export default function GenerateArticlePage() {
     setError('');
     setGenProgress('');
     const topicIds = Array.from(selectedTopics);
+
+    if (selectedEngine) {
+      setGenProgress('正在配置目标引擎优化...');
+      for (const tid of topicIds) {
+        try {
+          await apiFetch(`/topics/${tid}`, {
+            method: 'PATCH',
+            body: { targetEngine: selectedEngine, targetPlatform: selectedPlatform || null },
+          });
+        } catch {}
+      }
+    }
     const total = topicIds.length * articlesPerTopic;
     let completed = 0;
     let failed = 0;
@@ -654,22 +677,81 @@ export default function GenerateArticlePage() {
                 ))}
               </div>
             </div>
+            {/* 目标引擎选择 */}
             <div>
-              <label className="text-sm text-muted-foreground block mb-1">每个话题生成文章数</label>
-              <select
-                value={articlesPerTopic}
-                onChange={e => setArticlesPerTopic(Number(e.target.value))}
-                className="px-3 py-2 rounded-lg border border-border bg-card text-foreground text-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-foreground/20"
-              >
-                {[1, 2, 3, 5].map(n => (
-                  <option key={n} value={n} className="bg-card text-foreground">
-                    {n} 篇
-                  </option>
+              <label className="text-sm font-medium text-foreground block mb-2">目标 AI 引擎优化</label>
+              <p className="text-xs text-muted-foreground mb-2">选择后，文章结构和内容策略将自动适配该引擎的引用偏好，提升被引用概率</p>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <button
+                  onClick={() => { setSelectedEngine(''); setSelectedPlatform(''); }}
+                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer text-xs ${
+                    !selectedEngine ? 'border-foreground bg-foreground/5 ring-1 ring-foreground/20 font-medium' : 'border-border hover:border-foreground/30'
+                  }`}
+                >
+                  通用模式
+                </button>
+                {engines.map(e => (
+                  <button
+                    key={e.engineKey}
+                    onClick={() => { setSelectedEngine(e.engineKey); setSelectedPlatform(''); }}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer text-xs ${
+                      selectedEngine === e.engineKey ? 'border-foreground bg-foreground/5 ring-1 ring-foreground/20 font-medium' : 'border-border hover:border-foreground/30'
+                    }`}
+                  >
+                    {e.engineName}
+                  </button>
                 ))}
-              </select>
+              </div>
+            </div>
+
+            {/* 发布平台选择（根据引擎推荐） */}
+            {selectedEngine && (() => {
+              const eng = engines.find(e => e.engineKey === selectedEngine);
+              const platforms = eng?.platformWeights ? Object.keys(eng.platformWeights) : [];
+              return platforms.length > 0 ? (
+                <div>
+                  <label className="text-sm font-medium text-foreground block mb-2">推荐发布平台</label>
+                  <p className="text-xs text-muted-foreground mb-2">基于「{eng?.engineName}」的引用权重排列，选择文章将要发布的平台</p>
+                  <div className="flex flex-wrap gap-2">
+                    {platforms.map(p => {
+                      const weight = eng?.platformWeights?.[p];
+                      return (
+                        <button
+                          key={p}
+                          onClick={() => setSelectedPlatform(selectedPlatform === p ? '' : p)}
+                          className={`px-3 py-1.5 rounded-lg border text-xs transition-all cursor-pointer ${
+                            selectedPlatform === p ? 'border-foreground bg-foreground/5 ring-1 ring-foreground/20 font-medium' : 'border-border hover:border-foreground/30'
+                          }`}
+                        >
+                          {p} {weight ? `(${weight}%)` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null;
+            })()}
+
+            <div className="flex items-center gap-4">
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1">每个话题生成文章数</label>
+                <select
+                  value={articlesPerTopic}
+                  onChange={e => setArticlesPerTopic(Number(e.target.value))}
+                  className="px-3 py-2 rounded-lg border border-border bg-card text-foreground text-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-foreground/20"
+                >
+                  {[1, 2, 3, 5].map(n => (
+                    <option key={n} value={n} className="bg-card text-foreground">
+                      {n} 篇
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="p-3 bg-muted rounded-lg text-sm text-foreground">
-              将生成 <span className="font-bold">{selectedTopics.size * articlesPerTopic}</span> 篇文章，系统自动执行GEO质量检查
+              将生成 <span className="font-bold">{selectedTopics.size * articlesPerTopic}</span> 篇文章
+              {selectedEngine && <span>，针对「{engines.find(e => e.engineKey === selectedEngine)?.engineName}」引擎优化</span>}
+              {selectedPlatform && <span>，建议发布到「{selectedPlatform}」</span>}
             </div>
           </div>
 

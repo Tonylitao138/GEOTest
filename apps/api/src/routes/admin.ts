@@ -491,3 +491,48 @@ adminRoutes.get('/system', async (c) => {
     },
   });
 });
+
+// ==================== GEO 指令管理（仅超级管理员） ====================
+
+adminRoutes.get('/geo-instructions', async (c) => {
+  const instructions = await prisma.geoInstruction.findMany({
+    orderBy: { engineKey: 'asc' },
+  });
+  return c.json({ success: true, data: instructions });
+});
+
+adminRoutes.get('/geo-instructions/:engineKey', async (c) => {
+  const { engineKey } = c.req.param();
+  const instruction = await prisma.geoInstruction.findUnique({ where: { engineKey } });
+  if (!instruction) {
+    return c.json({ success: false, error: { code: '1002', message: '指令不存在' } }, 404);
+  }
+  return c.json({ success: true, data: instruction });
+});
+
+const geoInstructionUpdateSchema = z.object({
+  engineName: z.string().min(1).max(50).optional(),
+  structureTemplate: z.string().min(1).optional(),
+  contentRules: z.string().min(1).optional(),
+  topicStrategy: z.string().min(1).optional(),
+  publishAdvice: z.string().min(1).optional(),
+  platformWeights: z.record(z.number()).optional(),
+  wordCountRange: z.string().max(50).optional(),
+  enabled: z.boolean().optional(),
+});
+
+adminRoutes.patch('/geo-instructions/:engineKey', zodV('json', geoInstructionUpdateSchema), async (c) => {
+  const { engineKey } = c.req.param();
+  const body = c.req.valid('json');
+
+  const existing = await prisma.geoInstruction.findUnique({ where: { engineKey } });
+  if (!existing) {
+    return c.json({ success: false, error: { code: '1002', message: '指令不存在' } }, 404);
+  }
+
+  const updated = await prisma.geoInstruction.update({
+    where: { engineKey },
+    data: body,
+  });
+  return c.json({ success: true, data: updated });
+});
