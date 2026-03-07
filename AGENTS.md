@@ -41,3 +41,7 @@ Docker 守护进程需先启动：`sudo dockerd &>/tmp/dockerd.log &`（等待�
 - `@geo/shared` 的 build（`tsc`）会失败，因为没有本地 `typescript` devDependency。不影响 `pnpm dev`，因为 `tsx` 和 `next dev` 直接消费 `.ts` 源文件。
 - `pnpm.onlyBuiltDependencies` 已在根 `package.json` 配置；`msgpackr-extract` 的构建脚本被故意忽略。
 - Cloud Agent VM 网络无法访问 CSDN（`passport.csdn.net`）。
+
+### 语言规范
+- **所有输出一律使用中文**，包括界面文字、注释说明、提交信息、文档等。
+- 代码中的变量名、函数名、技术术语（如 API、token、service worker 等）保持英文原样，不强制翻译。
