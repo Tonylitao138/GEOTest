@@ -16,11 +16,15 @@ interface TrendItem { date: string; count: number }
 interface RevTrendItem { date: string; cents: number; count: number }
 
 const PLAN_LABELS: Record<string, string> = {
-  FREE: '免费版', REFERRAL: '推荐版', YEARLY_STARTER: '年付初级', YEARLY_PRO: '年付中级', YEARLY_ULTIMATE: '年付高级',
+  FREE: '免费版', REFERRAL: '推荐版',
+  BASIC: '基础版', PRO: '专业版', ULTIMATE: '旗舰版',
+  SPECIAL: '特殊账户',
 };
 
 const PLAN_COLORS: Record<string, string> = {
-  FREE: 'bg-gray-400', REFERRAL: 'bg-foreground text-foreground', YEARLY_STARTER: 'bg-amber-400', YEARLY_PRO: 'bg-emerald-400', YEARLY_ULTIMATE: 'bg-rose-400',
+  FREE: 'bg-gray-400', REFERRAL: 'bg-muted',
+  BASIC: 'bg-amber-400', PRO: 'bg-emerald-400', ULTIMATE: 'bg-rose-400',
+  SPECIAL: 'bg-foreground',
 };
 
 export default function AdminDashboard() {
@@ -48,14 +52,14 @@ export default function AdminDashboard() {
   }
 
   const cards = [
-    { label: '总用户', value: stats.users.total, sub: `今日 +${stats.users.today}`, icon: Users, color: 'text-foreground' },
-    { label: '付费用户', value: stats.users.paid, sub: `转化率 ${stats.users.total > 0 ? ((stats.users.paid / stats.users.total) * 100).toFixed(1) : 0}%`, icon: Crown, color: 'text-amber-400' },
-    { label: '企业数', value: stats.business.companies, icon: Building2, color: 'text-emerald-400' },
-    { label: '总文章', value: stats.business.articles, icon: FileText, color: 'text-foreground' },
-    { label: '发布成功', value: stats.business.successPublications, sub: `共 ${stats.business.publications} 次`, icon: Send, color: 'text-foreground' },
-    { label: '本月收入', value: `¥${(stats.revenue.monthRevenueCents / 100).toFixed(0)}`, sub: `${stats.revenue.totalOrders} 笔订单`, icon: CreditCard, color: 'text-rose-400' },
-    { label: '7 天 LLM 调用', value: stats.system.llmCalls7d, icon: Cpu, color: 'text-orange-400' },
-    { label: '本月新增', value: stats.users.month, sub: '用户', icon: TrendingUp, color: 'text-teal-400' },
+    { label: '总用户', value: stats.users.total, unit: '人', sub: `今日 +${stats.users.today} 人`, icon: Users, color: 'text-foreground' },
+    { label: '付费用户', value: stats.users.paid, unit: '人', sub: `转化率 ${stats.users.total > 0 ? ((stats.users.paid / stats.users.total) * 100).toFixed(1) : 0}%`, icon: Crown, color: 'text-amber-400' },
+    { label: '企业数', value: stats.business.companies, unit: '家', icon: Building2, color: 'text-emerald-400' },
+    { label: '总文章', value: stats.business.articles, unit: '篇', icon: FileText, color: 'text-foreground' },
+    { label: '发布成功', value: stats.business.successPublications, unit: '次', sub: `共发起 ${stats.business.publications} 次`, icon: Send, color: 'text-foreground' },
+    { label: '本月收入', value: `¥${(stats.revenue.monthRevenueCents / 100).toFixed(0)}`, unit: '', sub: `共 ${stats.revenue.totalOrders} 笔订单`, icon: CreditCard, color: 'text-rose-400' },
+    { label: '7 天 LLM 调用', value: stats.system.llmCalls7d, unit: '次', icon: Cpu, color: 'text-orange-400' },
+    { label: '本月新增', value: stats.users.month, unit: '人', icon: TrendingUp, color: 'text-teal-400' },
   ];
 
   const maxUserTrend = Math.max(...userTrend.map((d) => d.count), 1);
@@ -90,7 +94,10 @@ export default function AdminDashboard() {
                 <span className="text-xs text-muted-foreground">{card.label}</span>
                 <Icon size={16} className={card.color} />
               </div>
-              <div className="text-2xl font-bold text-foreground">{card.value}</div>
+              <div className="text-2xl font-bold text-foreground">
+                {card.value}
+                {card.unit && <span className="text-sm font-normal text-muted-foreground ml-1">{card.unit}</span>}
+              </div>
               {card.sub && <p className="text-xs text-muted-foreground mt-1">{card.sub}</p>}
             </div>
           );
@@ -151,7 +158,7 @@ export default function AdminDashboard() {
             <div key={p.plan} className="flex items-center gap-1.5">
               <div className={`w-2.5 h-2.5 rounded-full ${PLAN_COLORS[p.plan] || 'bg-muted0'}`} />
               <span className="text-xs text-muted-foreground">{PLAN_LABELS[p.plan] || p.plan}</span>
-              <span className="text-xs text-muted-foreground">{p.count}</span>
+              <span className="text-xs text-muted-foreground">{p.count} 人</span>
             </div>
           ))}
         </div>

@@ -4,8 +4,18 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
-import { CheckCircle, FileEdit, ArrowRight, Check, X, Zap, MapPin, ChevronRight, Plus, PenLine } from 'lucide-react';
+import { CheckCircle, FileEdit, ArrowRight, Check, X, Zap, MapPin, ChevronRight, Plus, PenLine, Target, Crosshair, Globe } from 'lucide-react';
 import { CHINA_REGIONS } from '@/lib/china-regions';
+import { ModelSelector } from '@/components/ui/model-selector';
+import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
+
+const PROVIDER_LABEL: Record<string, string> = {
+  deepseek: 'DeepSeek', qwen: '通义千问', doubao: '豆包',
+  wenxin: '文心一言', kimi: 'Kimi', zhipu: '智谱清言', spark: '讯飞星火', hunyuan: '腾讯混元',
+};
+function providerLabel(provider: string) {
+  return provider ? (PROVIDER_LABEL[provider] || provider) : 'LLM';
+}
 
 interface KeywordNode {
   id: string;
@@ -34,23 +44,46 @@ function collectAllWithScore(nodes: KeywordNode[]): SavedKeyword[] {
   return result;
 }
 
+
 export default function KeywordsPage() {
   const router = useRouter();
   const { productId } = useParams<{ productId: string }>();
   const [tree, setTree] = useState<KeywordNode[]>([]);
+  const [product, setProduct] = useState<{ name: string; description?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [optimizing, setOptimizing] = useState(false);
   const [error, setError] = useState('');
+  const [showUpgrade, setShowUpgrade] = useState(false);
   const [basket, setBasket] = useState<SavedKeyword[]>([]);
   const [autoCount, setAutoCount] = useState(10);
   const [showAutoPanel, setShowAutoPanel] = useState(false);
   const [autoProgress, setAutoProgress] = useState('');
-  const [regionType, setRegionType] = useState<'all' | 'region'>('all');
-  const [selProvince, setSelProvince] = useState('');
-  const [selCity, setSelCity] = useState('');
-  const [selDistrict, setSelDistrict] = useState('');
+  const [regionType, setRegionType] = useState<'all' | 'region'>(() => {
+    try {
+      const r = JSON.parse(localStorage.getItem(`kw_region_${productId}`) || '{}');
+      return r.regionType || 'all';
+    } catch { return 'all'; }
+  });
+  const [selProvince, setSelProvince] = useState<string>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`kw_region_${productId}`) || '{}').province || '';
+    } catch { return ''; }
+  });
+  const [selCity, setSelCity] = useState<string>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`kw_region_${productId}`) || '{}').city || '';
+    } catch { return ''; }
+  });
+  const [selDistrict, setSelDistrict] = useState<string>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`kw_region_${productId}`) || '{}').district || '';
+    } catch { return ''; }
+  });
 
   const [manualInput, setManualInput] = useState('');
+  const [showManualPanel, setShowManualPanel] = useState(false);
+  const [distillMode, setDistillMode] = useState<'focused' | 'broad'>('focused');
+  const [distillProvider, setDistillProvider] = useState('');
 
   const selectedProvinceData = CHINA_REGIONS.find((r) => r.name === selProvince);
   const selectedCityData = selectedProvinceData?.children?.find((c) => c.name === selCity);
@@ -73,16 +106,6 @@ export default function KeywordsPage() {
     if (saved) {
       try { setBasket(JSON.parse(saved)); } catch {}
     }
-    const savedRegion = sessionStorage.getItem(`kw_region_${productId}`);
-    if (savedRegion) {
-      try {
-        const r = JSON.parse(savedRegion);
-        setRegionType(r.regionType || 'all');
-        setSelProvince(r.province || '');
-        setSelCity(r.city || '');
-        setSelDistrict(r.district || '');
-      } catch {}
-    }
     loadKeywords();
     resumeDistillJob();
   }, [router, productId]);
@@ -96,15 +119,22 @@ export default function KeywordsPage() {
   }, [basket, productId]);
 
   useEffect(() => {
-    sessionStorage.setItem(`kw_region_${productId}`, JSON.stringify({
+    localStorage.setItem(`kw_region_${productId}`, JSON.stringify({
       regionType, province: selProvince, city: selCity, district: selDistrict,
     }));
   }, [regionType, selProvince, selCity, selDistrict, productId]);
 
   async function loadKeywords() {
     try {
-      const data = await apiFetch<{ tree: KeywordNode[] }>(`/keywords/${productId}`);
-      setTree(data.tree);
+      const [kwData, prodData] = await Promise.all([
+        apiFetch<{ tree: KeywordNode[] }>(`/keywords/${productId}`),
+        apiFetch<{ id: string; name: string; description?: string }[]>('/company/products').catch(() => null),
+      ]);
+      setTree(kwData.tree);
+      if (prodData) {
+        const p = prodData.find((x) => x.id === productId);
+        if (p) setProduct({ name: p.name, description: p.description });
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -146,7 +176,7 @@ export default function KeywordsPage() {
         if (res.status === 'completed') { sessionStorage.removeItem(distillJobKey); setAutoProgress(''); return; }
         if (res.status === 'failed') { sessionStorage.removeItem(distillJobKey); throw new Error(res.error || '蒸馏任务失败，请检查LLM配置'); }
         if (pct < 30) setAutoProgress('正在分析行业语义...');
-        else if (pct < 70) setAutoProgress('LLM 生成关键词中...');
+        else if (pct < 70) setAutoProgress(`${providerLabel(distillProvider)} 生成关键词中...`);
         else if (pct < 90) setAutoProgress('交叉验证评分修正中...');
         else setAutoProgress('即将完成...');
       } catch (err: any) {
@@ -160,18 +190,20 @@ export default function KeywordsPage() {
   async function handleOptimize() {
     setOptimizing(true);
     setError('');
-    setAutoProgress('提交蒸馏任务...');
+    setAutoProgress('任务已提交，正在后台处理。您可离开本页，完成后请刷新。');
     try {
       const region = getRegionValue();
-      const res = await apiFetch<{ jobId: string }>('/keywords/distill', { method: 'POST', body: { productId, region: region || undefined } });
+      const res = await apiFetch<{ jobId: string }>('/keywords/distill', { method: 'POST', body: { productId, region: region || undefined, mode: distillMode, provider: distillProvider || undefined } });
       sessionStorage.setItem(distillJobKey, res.jobId);
-      await pollJob(res.jobId);
-      await loadKeywords();
-      setAutoProgress('');
+      pollJob(res.jobId)
+        .then(() => loadKeywords())
+        .catch((err: Error) => {
+          if (isQuotaError(err.message)) { setShowUpgrade(true); } else { setError(err.message); }
+        })
+        .finally(() => { setOptimizing(false); setAutoProgress(''); sessionStorage.removeItem(distillJobKey); });
     } catch (err: any) {
-      setError(err.message);
+      if (isQuotaError(err.message)) { setShowUpgrade(true); } else { setError(err.message); }
       setAutoProgress('');
-    } finally {
       setOptimizing(false);
     }
   }
@@ -227,8 +259,8 @@ export default function KeywordsPage() {
         setAutoProgress(`第 ${round} 轮蒸馏中，已获得 ${collected.length}/${target} 个高分词...`);
 
         const region = getRegionValue();
-        const distillRes = await apiFetch<{ jobId: string }>('/keywords/distill', { method: 'POST', body: { productId, region: region || undefined } });
-        setAutoProgress(`第 ${round} 轮蒸馏中，等待LLM生成...（已获得 ${collected.length}/${target}）`);
+        const distillRes = await apiFetch<{ jobId: string }>('/keywords/distill', { method: 'POST', body: { productId, region: region || undefined, mode: distillMode, provider: distillProvider || undefined } });
+        setAutoProgress(`第 ${round} 轮蒸馏中，等待 ${providerLabel(distillProvider)} 生成...（已获得 ${collected.length}/${target}）`);
         await pollJob(distillRes.jobId);
 
         const freshData = await apiFetch<{ tree: KeywordNode[] }>(`/keywords/${productId}`);
@@ -253,7 +285,7 @@ export default function KeywordsPage() {
         setError(`经过多轮蒸馏，共获得 ${collected.length} 个90分以上词条（目标 ${target} 个），已全部选入`);
       }
     } catch (err: any) {
-      setError(err.message);
+      if (isQuotaError(err.message)) { setShowUpgrade(true); } else { setError(err.message); }
       setAutoProgress('');
     } finally {
       setOptimizing(false);
@@ -336,11 +368,25 @@ export default function KeywordsPage() {
   if (loading) return <div className="flex items-center justify-center min-h-screen text-muted-foreground">加载中...</div>;
 
   return (
+    <>
+      {showUpgrade && <UpgradeModal onClose={() => setShowUpgrade(false)} />}
     <div className="space-y-6 max-w-5xl mx-auto pb-24">
       <div className="flex items-center gap-4">
         <button onClick={() => router.push('/company')} className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">← 返回</button>
         <h1 className="text-xl font-semibold text-foreground">关键词蒸馏</h1>
       </div>
+
+      {product && (
+        <div className="flex items-center gap-3 px-4 py-3 rounded-lg bg-muted/60 border border-border">
+          <div className="flex-shrink-0 w-7 h-7 rounded-md bg-muted border border-border flex items-center justify-center">
+            <Target size={13} className="text-muted-foreground" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground leading-none mb-1">当前优化目标</p>
+            <p className="text-sm font-semibold text-foreground truncate">{product.name}</p>
+          </div>
+        </div>
+      )}
 
       <div className="p-3 rounded-lg bg-muted/50 border border-border text-xs text-muted-foreground leading-relaxed space-y-1">
         <p>蒸馏会根据你的<span className="text-foreground font-medium">行业 + 产品名称 + 业务描述 + 知识库</span>，自动生成三级关键词树（行业大词 → 中间词 → 长尾词）。</p>
@@ -438,52 +484,105 @@ export default function KeywordsPage() {
         )}
       </div>
 
-      {/* 手动输入关键词 */}
-      <div className="bg-card rounded-lg border border-border p-4 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <PenLine size={15} className="text-foreground" />
-          自定义关键词
-          <span className="text-xs text-muted-foreground font-normal">（如果您已有目标关键词，可直接输入，无需使用AI蒸馏）</span>
+      {/* 两种方法并列说明 */}
+      <div className="grid grid-cols-2 gap-4">
+
+        {/* 方法一：手动填入 */}
+        <div className="rounded-lg border border-border bg-card overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-border bg-muted/30">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-foreground text-background">方法一</span>
+              <div className="flex items-center gap-1.5 font-medium text-sm text-foreground">
+                <PenLine size={14} />
+                直接填入关键词
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1.5 leading-snug">已确定目标关键词，直接加入收藏篮，跳过 AI 蒸馏步骤。</p>
+          </div>
+          <div className="px-4 py-3 flex-1 flex flex-col gap-2">
+            <textarea
+              value={manualInput}
+              onChange={(e) => setManualInput(e.target.value)}
+              placeholder="每行或逗号分隔，例如：&#10;成都办公室装修, 办公空间设计方案"
+              rows={3}
+              className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-foreground/50 resize-none placeholder:text-muted-foreground/60"
+            />
+            <button
+              onClick={handleManualAdd}
+              disabled={!manualInput.trim() || basket.length >= 40}
+              className="w-full px-4 py-2 rounded-lg bg-foreground text-background text-sm font-medium hover:bg-foreground/90 disabled:opacity-40 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <Plus size={14} />
+              加入收藏篮
+            </button>
+            {basket.length >= 40 && <p className="text-xs text-amber-600">收藏篮已满（40条上限）</p>}
+          </div>
         </div>
-        <div className="flex gap-2">
-          <textarea
-            value={manualInput}
-            onChange={(e) => setManualInput(e.target.value)}
-            placeholder="输入关键词，多个关键词用逗号、顿号或换行分隔，例如：&#10;重庆办公室装修, 办公空间设计方案, 写字楼装修预算"
-            rows={3}
-            className="flex-1 px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-foreground/50 resize-none placeholder:text-muted-foreground/60"
-          />
-          <button
-            onClick={handleManualAdd}
-            disabled={!manualInput.trim() || basket.length >= 40}
-            className="self-end px-4 py-2 rounded-lg bg-foreground text-background text-sm font-medium hover:bg-foreground text-background disabled:opacity-40 transition-colors cursor-pointer flex items-center gap-1.5"
-          >
-            <Plus size={14} />
-            加入
-          </button>
+
+        {/* 方法二：AI 蒸馏 */}
+        <div className="rounded-lg border border-border bg-card overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-border bg-muted/30">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-foreground text-background">方法二</span>
+              <div className="flex items-center gap-1.5 font-medium text-sm text-foreground">
+                <Zap size={14} />
+                AI 自动蒸馏
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1.5 leading-snug">由 AI 根据产品和行业自动生成三级关键词树，从中选词加入收藏篮。</p>
+          </div>
+          <div className="px-4 py-3 flex-1 flex flex-col gap-3">
+            {/* 蒸馏模式 */}
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setDistillMode('focused')}
+                className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${distillMode === 'focused' ? 'border-foreground bg-muted' : 'border-border hover:bg-muted/40'}`}
+              >
+                <Crosshair size={13} className={`mt-0.5 flex-shrink-0 ${distillMode === 'focused' ? 'text-foreground' : 'text-muted-foreground'}`} />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`text-xs font-semibold ${distillMode === 'focused' ? 'text-foreground' : 'text-muted-foreground'}`}>精准锚定</span>
+                    {distillMode === 'focused' && <span className="text-[10px] px-1 py-0.5 rounded bg-foreground text-background">已选</span>}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">产品词贯穿全树，词词指向转化。适合已有明确产品词的场景。</p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDistillMode('broad')}
+                className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${distillMode === 'broad' ? 'border-foreground bg-muted' : 'border-border hover:bg-muted/40'}`}
+              >
+                <Globe size={13} className={`mt-0.5 flex-shrink-0 ${distillMode === 'broad' ? 'text-foreground' : 'text-muted-foreground'}`} />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`text-xs font-semibold ${distillMode === 'broad' ? 'text-foreground' : 'text-muted-foreground'}`}>泛化探索</span>
+                    {distillMode === 'broad' && <span className="text-[10px] px-1 py-0.5 rounded bg-foreground text-background">已选</span>}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">以行业为出发点，广泛探索长尾词。适合内容矩阵布局、市场探索。</p>
+                </div>
+              </button>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">使用模型</span>
+              <ModelSelector value={distillProvider} onChange={setDistillProvider} />
+            </div>
+            <button onClick={handleOptimize} disabled={optimizing} className="w-full px-4 py-2 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-50 transition-colors cursor-pointer">
+              {optimizing ? '蒸馏中...' : tree.length > 0 ? '重新蒸馏' : '开始蒸馏 →'}
+            </button>
+          </div>
         </div>
-        {basket.length >= 40 && <p className="text-xs text-amber-600">收藏篮已满（40条上限）</p>}
+
       </div>
 
-      {/* 分割线 */}
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <div className="flex-1 border-t border-border" />
-        <span>或使用 AI 蒸馏</span>
-        <div className="flex-1 border-t border-border" />
-      </div>
-
-      <div className="flex items-center gap-3">
-        <button onClick={handleOptimize} disabled={optimizing} className="px-4 py-2 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-50 transition-colors cursor-pointer">
-          {optimizing ? '蒸馏中...' : tree.length > 0 ? '重新蒸馏' : '开始蒸馏 →'}
-        </button>
-      </div>
+      <p className="text-xs text-muted-foreground text-center">两种方法可同时使用，收藏篮里的词混合后一起用于生成话题和文章</p>
 
       {autoProgress && (
         <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600">
-          <svg className="animate-spin h-4 w-4 text-emerald-500" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
+          <svg className="animate-spin h-4 w-4 text-emerald-500 flex-shrink-0" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
           <div className="flex flex-col">
             <span>{autoProgress}</span>
-            <span className="text-xs text-emerald-600/80">预计 1-3 分钟，请稍等。</span>
+            <span className="text-xs text-emerald-600/80">预计 1-3 分钟，可离开本页稍后刷新查看。</span>
           </div>
         </div>
       )}
@@ -606,6 +705,7 @@ export default function KeywordsPage() {
         </div>
       )}
     </div>
+    </>
   );
 }
 

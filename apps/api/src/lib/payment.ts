@@ -72,3 +72,40 @@ export async function queryOrder(outTradeNo: string) {
   ensureConfig();
   return Order.getOrderInfoAsync(outTradeNo, MCH_ID, PAY_KEY);
 }
+
+/** 解析订单查询结果：已支付时返回平台单号等（SDK 失败时可能为 null） */
+export function parseOrderQueryIfPaid(res: unknown): {
+  orderNo: string;
+  payNo: string;
+  money: string;
+  attach?: string;
+} | null {
+  if (res == null || typeof res !== 'object') return null;
+  const o = res as Record<string, unknown>;
+  if (o.code !== 0) return null;
+  let d = o.data;
+  if (d == null) return null;
+  if (typeof d === 'string') {
+    try {
+      d = JSON.parse(d);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof d !== 'object' || d === null) return null;
+  const data = d as Record<string, unknown>;
+  const state = data.state ?? data.status ?? data.payStatus ?? data.pay_state;
+  const stateStr = String(state ?? '').toUpperCase();
+  const paid =
+    state === 1 ||
+    state === '1' ||
+    stateStr === 'SUCCESS' ||
+    stateStr === 'PAID' ||
+    state === true;
+  if (!paid) return null;
+  const orderNo = String(data.orderNo ?? data.order_no ?? data.orderNum ?? '');
+  const payNo = String(data.payNo ?? data.pay_no ?? data.transaction_id ?? data.transactionId ?? '');
+  const money = String(data.money ?? data.total_fee ?? data.totalFee ?? '');
+  const attach = typeof data.attach === 'string' ? data.attach : undefined;
+  return { orderNo, payNo, money, attach };
+}

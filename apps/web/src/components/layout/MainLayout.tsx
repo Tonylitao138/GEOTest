@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -22,9 +22,11 @@ import {
   Quote,
   Shield,
   GraduationCap,
-  Zap,
+  ScanSearch,
 } from 'lucide-react';
 import { getUser, logout } from '@/lib/auth';
+import { useTheme } from '@/lib/theme';
+import { Sun, Moon } from 'lucide-react';
 
 interface MenuItem {
   title: string;
@@ -66,8 +68,7 @@ const MENU_GROUPS: MenuGroup[] = [
     label: '发布分发',
     items: [
       { title: '平台账号', href: '/publish/accounts', icon: Globe },
-      { title: '发布任务', href: '/publish', icon: Send },
-      { title: '自动发布', href: '/publish/auto', icon: Zap },
+      { title: '发布管理', href: '/publish', icon: Send },
     ],
   },
   {
@@ -75,6 +76,7 @@ const MENU_GROUPS: MenuGroup[] = [
     items: [
       { title: '数据看板', href: '/analytics', icon: BarChart2 },
       { title: '引用监测', href: '/analytics/citations', icon: Quote },
+      { title: 'GEO 分析', href: '/analyze', icon: ScanSearch },
     ],
   },
   {
@@ -90,7 +92,10 @@ const MENU_GROUPS: MenuGroup[] = [
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [user, setUser] = useState<{ email?: string | null; phone?: string | null; role: string } | null>(null);
+  const [user, setUser] = useState<{ email?: string | null; phone?: string | null; role: string; planType?: string } | null>(null);
+  const [distillHref, setDistillHref] = useState('/keywords/distill');
+  const prevPathnameRef = useRef('');
+  const { theme, toggle } = useTheme();
 
   useEffect(() => {
     const u = getUser();
@@ -101,18 +106,42 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
     setUser(u);
   }, [router]);
 
+  // 只在离开关键词蒸馏页面时记录最后访问的产品，不在每次渲染时读取
+  useEffect(() => {
+    const prev = prevPathnameRef.current;
+    prevPathnameRef.current = pathname;
+    // 如果上一个页面是具体的产品蒸馏页，记录下来
+    const match = prev.match(/^\/keywords\/([^/]+)$/);
+    if (match) {
+      setDistillHref(`/keywords/${match[1]}`);
+      return;
+    }
+    // 如果当前就在蒸馏页，保持 href 不变（防止点击自身时跳转）
+    if (/^\/keywords\/[^/]+$/.test(pathname)) return;
+    // 其他情况从 sessionStorage 初始化一次
+    try {
+      const pid = sessionStorage.getItem('last_keyword_product');
+      if (pid) setDistillHref(`/keywords/${pid}`);
+    } catch {}
+  }, [pathname]);
+
   if (!user) return null;
   const canAccessAdmin = user.role === 'SUPER_ADMIN';
+  const isPaidUser = user.planType && user.planType !== 'FREE';
+  const canGeoAnalyze = ['PRO', 'ULTIMATE', 'SPECIAL'].includes(user.planType ?? '');
 
   return (
     <div className="flex h-screen bg-background text-foreground selection:bg-primary selection:text-primary-foreground">
       {/* 侧边栏 */}
       <aside className="w-64 bg-card border-r border-border flex flex-col">
         <div className="h-16 flex items-center px-6 border-b border-border">
-          <div className="flex items-center gap-2 text-foreground font-semibold text-lg tracking-tight">
+          <Link
+            href="/?from=dashboard"
+            className="flex items-center gap-2 text-foreground font-semibold text-lg tracking-tight hover:opacity-80 transition-opacity cursor-pointer"
+          >
             <img src="/logo.png" alt="智荐通" className="w-8 h-8 rounded object-contain" />
             智荐通
-          </div>
+          </Link>
         </div>
         
         <nav className="flex-1 py-4 px-3 overflow-y-auto">
@@ -124,7 +153,11 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
                 </div>
               )}
               <div className="space-y-0.5">
-                {group.items.map((item) => {
+                {group.items.filter((item) => {
+                  if (item.href === '/guide' && !isPaidUser) return false;
+                  if (item.href === '/analyze' && !canGeoAnalyze) return false;
+                  return true;
+                }).map((item) => {
                   const Icon = item.icon;
                   const exactMatch = ['/account', '/publish', '/analytics'];
                   const isActive = item.href === '/keywords/distill'
@@ -132,9 +165,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
                     : exactMatch.includes(item.href)
                       ? pathname === item.href
                       : pathname === item.href || pathname.startsWith(`${item.href}/`);
-                  const resolvedHref = item.href === '/keywords/distill'
-                    ? (() => { try { const pid = sessionStorage.getItem('last_keyword_product'); return pid ? `/keywords/${pid}` : '/keywords/distill'; } catch { return '/keywords/distill'; } })()
-                    : item.href;
+                  const resolvedHref = item.href === '/keywords/distill' ? distillHref : item.href;
                   return (
                     <Link
                       key={item.title}
@@ -182,7 +213,14 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
       {/* 主内容区 */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* 顶部导航 */}
-        <header className="h-16 glass-effect border-b border-border flex items-center justify-end px-6 sticky top-0 z-10">
+        <header className="h-16 glass-effect border-b border-border flex items-center justify-end gap-2 px-6 sticky top-0 z-10">
+          <button
+            onClick={toggle}
+            title={theme === 'dark' ? '切换白天模式' : '切换夜间模式'}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
           <Link
             href="/account"
             className="flex items-center gap-2.5 hover:bg-muted/50 px-3 py-1.5 rounded-full transition-colors border border-transparent hover:border-border"

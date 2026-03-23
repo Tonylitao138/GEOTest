@@ -62,9 +62,9 @@ dashboardRoutes.get('/overview', async (c) => {
   const pubToday = publications.filter((p) => p.createdAt >= todayStart).length;
   const successRate = pubTotal > 0 ? Math.round((pubSuccess / pubTotal) * 1000) / 10 : 0;
 
-  // 发布趋势（按日）
+  // 发布趋势（按日），包含今天共 days+1 天
   const trendMap: Record<string, { success: number; fail: number; total: number }> = {};
-  for (let i = 0; i < days; i++) {
+  for (let i = 0; i <= days; i++) {
     const d = new Date(since);
     d.setDate(d.getDate() + i);
     const key = `${d.getMonth() + 1}/${d.getDate()}`;

@@ -34,6 +34,21 @@
   setTimeout(() => tryAutoPublish(platform), 7000);
   setTimeout(() => tryAutoPublish(platform), 13000);
 
+  // 知乎：监听用户点击正文区域，自动把正文切入剪贴板
+  if (platform === 'zhihu') {
+    document.addEventListener('click', async (e) => {
+      const editor = e.target.closest('.public-DraftEditor-content');
+      if (!editor) return;
+      const stored = await chrome.storage.local.get('zhihuPendingContent');
+      if (!stored.zhihuPendingContent) return;
+      try {
+        await navigator.clipboard.writeText(stored.zhihuPendingContent.body);
+        await chrome.storage.local.remove('zhihuPendingContent');
+        showAssistNotice('📋 正文已复制到剪贴板，请 Ctrl+V 粘贴，然后点发布按钮。', 8000);
+      } catch {}
+    });
+  }
+
   function detect(platform) {
     const result = detectLogin(platform);
     chrome.runtime.sendMessage({
@@ -214,13 +229,38 @@
     }
   }
 
-  function fillForm(platform, task) {
+  async function fillForm(platform, task) {
     const cfg = getPlatformConfig(platform);
-    if (!cfg) return Promise.resolve(false);
+    if (!cfg) return false;
 
-    const titleOk = fillTitle(cfg.titleSelectors, task.title || '');
-    const bodyOk = fillBody(cfg.editorSelectors, task.contentHtml || task.content || '');
-    return Promise.resolve(titleOk && bodyOk);
+    let titleOk = false;
+    let bodyOk = false;
+
+    if (platform === 'zhihu') {
+      // 知乎编辑器有反自动化保护，改为复制到剪贴板并提示用户手动粘贴
+      const title = task.title || '';
+      const plain = htmlToText(task.contentHtml || task.content || '');
+
+      // 先把标题写入剪贴板
+      try { await navigator.clipboard.writeText(title); } catch {}
+
+      showAssistNotice(
+        `📋 标题已复制，请点击标题区域后 Ctrl+V 粘贴。\n粘贴完标题后，再点正文区域，按 Ctrl+A 全选后删除，然后继续粘贴正文。`,
+        12000
+      );
+
+      // 把正文也存到 storage，用户点击正文区域后再复制
+      await chrome.storage.local.set({ zhihuPendingContent: { title, body: plain, publicationId: task.publicationId } });
+
+      titleOk = true;
+      bodyOk = true;
+    } else {
+      titleOk = fillTitle(cfg.titleSelectors, task.title || '');
+      await sleep(300);
+      bodyOk = await fillBody(cfg.editorSelectors, task.contentHtml || task.content || '', platform);
+    }
+
+    return titleOk && bodyOk;
   }
 
   function fillTitle(selectors, title) {
@@ -228,33 +268,60 @@
       const el = document.querySelector(selector);
       if (!el) continue;
 
+      el.focus();
       if (typeof el.value === 'string') {
-        el.focus();
-        el.value = title;
+        // input/textarea：用 nativeInputValueSetter 触发 React onChange
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+          || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        if (nativeSetter) {
+          nativeSetter.call(el, title);
+        } else {
+          el.value = title;
+        }
         fireInputEvents(el);
         return true;
       }
       if (el.isContentEditable) {
+        // contenteditable：用 execCommand 模拟粘贴触发框架内部状态
         el.focus();
-        el.textContent = title;
-        fireInputEvents(el);
+        document.execCommand('selectAll', false, null);
+        document.execCommand('insertText', false, title);
         return true;
       }
     }
     return false;
   }
 
-  function fillBody(selectors, content) {
+  async function fillBody(selectors, content, platform) {
     for (const selector of selectors) {
       const el = document.querySelector(selector);
       if (!el) continue;
 
+      el.focus();
+      await sleep(100);
+
       if (el.isContentEditable) {
-        el.focus();
         el.innerHTML = content;
+        // 触发 input/change 让 React/Draft.js 感知内容变化
         fireInputEvents(el);
+        // 额外：模拟在末尾输入一个空格再删掉，强制 Draft.js 更新内部状态
+        await sleep(100);
+        document.execCommand('selectAll', false, null);
+        await sleep(50);
+        // 移动光标到末尾
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        // 插入零宽空格再删除，触发 Draft.js 内部 onChange
+        document.execCommand('insertText', false, '\u200B');
+        await sleep(50);
+        document.execCommand('delete', false, null);
         return true;
       }
+
       if (typeof el.value === 'string') {
         el.focus();
         el.value = htmlToText(content);
@@ -332,9 +399,24 @@
 
     const byPlatform = {
       zhihu: {
-        titleSelectors: ['input[placeholder="请输入标题（建议30字以内）"]', ...common.titleSelectors],
-        editorSelectors: ['.DraftEditor-root [contenteditable="true"]', '.RichTextEditor [contenteditable="true"]', ...common.editorSelectors],
-        publishSelectors: ['button.PublishPanel-stepOneBtn', 'button[class*="Publish"]', 'button.Button--primary', ...common.publishSelectors],
+        titleSelectors: [
+          '.public-DraftStyleDefault-block span[data-text="true"]',
+          'input[placeholder="请输入标题（建议30字以内）"]',
+          'input[placeholder*="标题"]',
+          '.TitleInput input',
+          'textarea[placeholder*="标题"]',
+        ],
+        editorSelectors: [
+          '.public-DraftEditor-content',
+        ],
+        publishSelectors: [
+          'button.PublishPanel-stepOneBtn',
+          'button[class*="PublishPanel"]',
+          'button[class*="Publish"]',
+          'button.Button--primary',
+          ...common.publishSelectors,
+        ],
+        titleInput: 'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"])',
       },
       sohu: common,
       toutiao: common,
@@ -403,9 +485,10 @@
     });
   }
 
-  function showAssistNotice(text) {
+  function showAssistNotice(text, duration) {
     const id = 'zjt-auto-publish-tip';
-    if (document.getElementById(id)) return;
+    const existing = document.getElementById(id);
+    if (existing) existing.remove();
     const box = document.createElement('div');
     box.id = id;
     box.textContent = text;
@@ -423,6 +506,6 @@
       'max-width:320px',
     ].join(';');
     document.body.appendChild(box);
-    setTimeout(() => box.remove(), 6000);
+    setTimeout(() => box.remove(), duration || 6000);
   }
 })();

@@ -6,6 +6,9 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { requireSuperAdmin } from '../middleware/admin-auth';
 import { hashPassword } from './auth';
+import { getPlatformLlmConfigForDisplay, savePlatformLlmConfig, PROVIDER_META, PROVIDER_NAMES } from '../lib/llm-platform-config';
+import { encrypt, decrypt } from '../lib/crypto';
+import { verifyProviderConfig } from '../lib/llm';
 
 function zodV<T extends z.ZodType>(target: keyof ValidationTargets, schema: T) {
   return zValidator(target, schema, (result, c) => {
@@ -32,7 +35,7 @@ adminRoutes.get('/stats', async (c) => {
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  const PAID_PLANS = ['YEARLY_STARTER', 'YEARLY_PRO', 'YEARLY_ULTIMATE'] as const;
+  const PAID_PLANS = ['BASIC', 'PRO', 'ULTIMATE'] as const;
 
   let paidCompanyIds: string[] = [];
   if (paidOnly) {
@@ -136,19 +139,40 @@ const userListSchema = z.object({
   plan: z.string().optional(),
   status: z.string().optional(),
   search: z.string().optional(),
+  includeSuperAdmin: z.coerce.boolean().optional(),
+  list: z.enum(['admin_created', 'self_registered']).optional(),
 });
 
 adminRoutes.get('/users', zodV('query', userListSchema), async (c) => {
-  const { page, size, plan, status, search } = c.req.valid('query');
+  const { page, size, plan, status, search, includeSuperAdmin, list } = c.req.valid('query');
 
-  const where: any = { role: { not: 'SUPER_ADMIN' } };
+  const where: any = {};
+  if (list === 'admin_created') {
+    // 管理员后台创建的账号：有 passwordHash（通过后台设置密码创建）
+    where.OR = [{ role: 'SUPER_ADMIN' }, { passwordHash: { not: null } }];
+  } else if (list === 'self_registered') {
+    // 用户自行注册：手机/邮箱验证码注册（无 passwordHash）且非超管
+    where.role = { not: 'SUPER_ADMIN' };
+    where.passwordHash = null;
+  } else {
+    if (!includeSuperAdmin) where.role = { not: 'SUPER_ADMIN' };
+  }
   if (plan) where.planType = plan;
   if (status) where.status = status;
-  if (search) {
-    where.OR = [
-      { email: { contains: search, mode: 'insensitive' } },
-      { phone: { contains: search } },
-    ];
+  const searchClause = search
+    ? { OR: [{ email: { contains: search, mode: 'insensitive' } }, { phone: { contains: search } }] }
+    : null;
+  if (searchClause) {
+    if (list === 'admin_created') {
+      where.AND = [where.OR ? { OR: where.OR } : {}, searchClause];
+      delete where.OR;
+    } else if (list === 'self_registered') {
+      where.AND = [{ role: where.role }, { passwordHash: where.passwordHash }, searchClause];
+      delete where.role;
+      delete where.passwordHash;
+    } else {
+      where.OR = searchClause.OR;
+    }
   }
 
   const [users, total] = await Promise.all([
@@ -159,6 +183,7 @@ adminRoutes.get('/users', zodV('query', userListSchema), async (c) => {
         createdAt: true, lastLoginAt: true,
         company: { select: { id: true, name: true } },
         _count: { select: { subAccounts: true } },
+        specialConfig: true,
       },
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * size,
@@ -193,23 +218,12 @@ adminRoutes.patch('/users/:id/plan', async (c) => {
   const { id } = c.req.param();
   const { planType } = await c.req.json();
 
-  const valid = ['FREE', 'REFERRAL', 'YEARLY_STARTER', 'YEARLY_PRO', 'YEARLY_ULTIMATE', 'SPECIAL'];
+  const valid = ['FREE', 'REFERRAL', 'SPECIAL', 'BASIC', 'PRO', 'ULTIMATE'];
   if (!valid.includes(planType)) {
     return c.json({ success: false, error: { code: '1001', message: '无效套餐' } }, 400);
   }
 
   await prisma.user.update({ where: { id }, data: { planType } });
-
-  if (['YEARLY_STARTER', 'YEARLY_PRO', 'YEARLY_ULTIMATE'].includes(planType)) {
-    const now = new Date();
-    const end = new Date(now);
-    end.setFullYear(end.getFullYear() + 1);
-    await prisma.subscription.upsert({
-      where: { userId: id },
-      update: { planType, status: 'ACTIVE', currentPeriodStart: now, currentPeriodEnd: end, cancelledAt: null },
-      create: { userId: id, planType, status: 'ACTIVE', currentPeriodStart: now, currentPeriodEnd: end },
-    });
-  }
 
   return c.json({ success: true, data: { message: `已变更为 ${planType}` } });
 });
@@ -251,6 +265,134 @@ adminRoutes.delete('/users/:id', async (c) => {
   });
 
   return c.json({ success: true, data: { message: `用户 ${user.email || id} 已删除` } });
+});
+
+// 创建任意类型账户（仅 SUPER_ADMIN，用于「账户与权限管理」创建区）
+const adminCreateAccountSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(6),
+  role: z.enum(['OWNER', 'OPERATOR']),
+  planType: z.enum(['FREE', 'REFERRAL', 'SPECIAL', 'BASIC', 'PRO', 'ULTIMATE']),
+  note: z.string().optional(),
+  articlesPerMonth: z.number().int().min(0).default(0),
+  distillsPerMonth: z.number().int().min(0).default(0),
+  publishesPerMonth: z.number().int().min(0).default(0),
+  storageMB: z.number().int().min(0).default(0),
+  maxSubAccounts: z.number().int().min(0).default(0),
+  citationMonitor: z.boolean().default(false),
+  advancedCitation: z.boolean().default(false),
+});
+adminRoutes.post('/accounts', zodV('json', adminCreateAccountSchema), async (c) => {
+  const body = c.req.valid('json');
+  const { email, password, role, planType } = body;
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    return c.json({ success: false, error: { code: '2006', message: '邮箱已存在' } }, 409);
+  }
+
+  const passwordHash = hashPassword(password);
+  const specialConfigData = planType === 'SPECIAL'
+    ? {
+        articlesPerMonth: body.articlesPerMonth,
+        distillsPerMonth: body.distillsPerMonth,
+        publishesPerMonth: body.publishesPerMonth,
+        storageMB: body.storageMB,
+        maxSubAccounts: body.maxSubAccounts,
+        citationMonitor: body.citationMonitor,
+        advancedCitation: body.advancedCitation,
+        note: body.note,
+      }
+    : undefined;
+
+  const user = await prisma.user.create({
+    data: {
+      email,
+      role,
+      status: 'ACTIVE',
+      planType,
+      passwordHash,
+      ...(specialConfigData && {
+        specialConfig: { create: specialConfigData },
+      }),
+    },
+    include: { specialConfig: true },
+  });
+
+  await prisma.wallet.create({ data: { userId: user.id, balance: 0 } });
+
+  return c.json({ success: true, data: { id: user.id, email: user.email, role: user.role, planType: user.planType, status: user.status, specialConfig: user.specialConfig } }, 201);
+});
+
+// 修改用户权限（角色、套餐、状态、密码、特殊账户权益；超级管理员仅可改邮箱、密码）
+const adminUpdateUserPermissionsSchema = z.object({
+  email: z.string().email().optional(),
+  role: z.enum(['OWNER', 'OPERATOR']).optional(),
+  planType: z.enum(['FREE', 'REFERRAL', 'SPECIAL', 'BASIC', 'PRO', 'ULTIMATE']).optional(),
+  status: z.enum(['ACTIVE', 'DISABLED', 'INVITED']).optional(),
+  password: z.string().min(6).optional(),
+  note: z.string().optional(),
+  articlesPerMonth: z.number().int().min(0).optional(),
+  distillsPerMonth: z.number().int().min(0).optional(),
+  publishesPerMonth: z.number().int().min(0).optional(),
+  storageMB: z.number().int().min(0).optional(),
+  maxSubAccounts: z.number().int().min(0).optional(),
+  citationMonitor: z.boolean().optional(),
+  advancedCitation: z.boolean().optional(),
+});
+adminRoutes.patch('/users/:id/permissions', zodV('json', adminUpdateUserPermissionsSchema), async (c) => {
+  const { id } = c.req.param();
+  const payload = c.req.valid('json');
+
+  const user = await prisma.user.findUnique({ where: { id }, include: { specialConfig: true } });
+  if (!user) {
+    return c.json({ success: false, error: { code: '1002', message: '用户不存在' } }, 404);
+  }
+
+  if (user.role === 'SUPER_ADMIN') {
+    const { email, password } = payload;
+    const userUpdate: Record<string, unknown> = {};
+    if (email !== undefined) userUpdate.email = email;
+    if (password) userUpdate.passwordHash = hashPassword(password);
+    if (Object.keys(userUpdate).length > 0) {
+      if (email !== undefined) {
+        const existing = await prisma.user.findFirst({ where: { email, id: { not: id } } });
+        if (existing) return c.json({ success: false, error: { code: '2006', message: '邮箱已被使用' } }, 409);
+      }
+      await prisma.user.update({ where: { id }, data: userUpdate });
+    }
+    return c.json({ success: true, data: { message: '已更新' } });
+  }
+
+  const { email, role, planType, status, password, note, ...quotaFields } = payload;
+  const userUpdate: Record<string, unknown> = {};
+  if (email !== undefined) userUpdate.email = email;
+  if (role !== undefined) userUpdate.role = role;
+  if (planType !== undefined) userUpdate.planType = planType;
+  if (status !== undefined) userUpdate.status = status;
+  if (password) userUpdate.passwordHash = hashPassword(password);
+
+  if (email !== undefined) {
+    const existing = await prisma.user.findFirst({ where: { email, id: { not: id } } });
+    if (existing) return c.json({ success: false, error: { code: '2006', message: '邮箱已被使用' } }, 409);
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (Object.keys(userUpdate).length > 0) {
+      await tx.user.update({ where: { id }, data: userUpdate });
+    }
+    if (planType === 'SPECIAL') {
+      const updateData: Record<string, unknown> = { ...quotaFields };
+      if (note !== undefined) updateData.note = note;
+      await tx.specialAccountConfig.upsert({
+        where: { userId: id },
+        update: updateData,
+        create: { userId: id, articlesPerMonth: 0, distillsPerMonth: 0, publishesPerMonth: 0, storageMB: 0, maxSubAccounts: 0, citationMonitor: false, advancedCitation: false, ...quotaFields, note: note ?? null },
+      });
+    }
+  });
+
+  return c.json({ success: true, data: { message: '已更新' } });
 });
 
 // ==================== 支付订单 ====================
@@ -332,6 +474,181 @@ adminRoutes.get('/llm-stats', async (c) => {
       })),
       byPurpose: byPurpose.map((p) => ({ purpose: p.purpose, calls: p._count })),
       recentErrors,
+    },
+  });
+});
+
+// ==================== 平台 LLM 配置（API Key、开关、模型列表 — 仅超级管理员） ====================
+
+const adminProviderConfigSchema = z.object({
+  apiKey: z.string().optional(),
+  baseUrl: z.string().optional(),
+  model: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
+const adminLlmConfigSchema = z.object({
+  preferredProvider: z.enum(PROVIDER_NAMES).optional(),
+  providers: z.record(z.enum(PROVIDER_NAMES), adminProviderConfigSchema).optional(),
+});
+const adminModelsUpdateSchema = z.object({
+  provider: z.enum(PROVIDER_NAMES),
+  models: z.array(z.object({ id: z.string().min(1), name: z.string().min(1), desc: z.string().default('') })),
+});
+
+adminRoutes.get('/llm-config', async (c) => {
+  const data = await getPlatformLlmConfigForDisplay();
+  return c.json({ success: true, data: { preferredProvider: data.preferredProvider, providers: data.providers } });
+});
+
+const verifyLlmSchema = z.object({
+  provider: z.enum(PROVIDER_NAMES),
+  apiKey: z.string().optional(),
+  baseUrl: z.string().optional(),
+  model: z.string().optional(),
+});
+
+adminRoutes.post('/llm-config/verify', zodV('json', verifyLlmSchema), async (c) => {
+  const body = c.req.valid('json') as { provider: (typeof PROVIDER_NAMES)[number]; apiKey?: string; baseUrl?: string; model?: string };
+  let apiKey = body.apiKey?.trim();
+  if (!apiKey) {
+    try {
+      const row = await prisma.systemConfig.findUnique({ where: { key: 'llm_providers' }, select: { value: true } });
+      const raw = (row?.value as any)?.providers?.[body.provider];
+      const enc = raw?.apiKey;
+      if (enc?.startsWith('ENC:')) apiKey = decrypt(enc.slice(4));
+      else if (enc) apiKey = enc;
+    } catch (e: any) {
+      return c.json({ success: true, data: { ok: false, message: '未配置 API Key，请先填写并保存后再检查' } });
+    }
+  }
+  if (!apiKey) {
+    return c.json({ success: true, data: { ok: false, message: '请先填写 API Key 或保存后使用已配置的 Key 检查' } });
+  }
+  const result = await verifyProviderConfig(body.provider, {
+    apiKey,
+    baseUrl: body.baseUrl || undefined,
+    model: body.model || undefined,
+  });
+  return c.json({ success: true, data: result });
+});
+
+adminRoutes.put('/llm-config', zodV('json', adminLlmConfigSchema), async (c) => {
+  const config = c.req.valid('json') as { preferredProvider?: string; providers?: Record<string, { apiKey?: string; baseUrl?: string; model?: string; enabled?: boolean }> };
+  const incoming = config.providers || {};
+  const toMerge: Record<string, { apiKey?: string; baseUrl?: string; model?: string; enabled?: boolean }> = {};
+  for (const [name, cfg] of Object.entries(incoming)) {
+    const merged = { ...cfg };
+    if (merged.apiKey && !merged.apiKey.startsWith('ENC:')) {
+      try {
+        merged.apiKey = 'ENC:' + encrypt(merged.apiKey);
+      } catch (err: any) {
+        return c.json({ success: false, error: { code: '5002', message: 'API Key 加密失败: ' + err.message } }, 500);
+      }
+    }
+    toMerge[name] = merged;
+  }
+  await savePlatformLlmConfig((current) => {
+    const existing = current.providers || {};
+    const mergedProviders: typeof existing = { ...existing };
+    for (const [name, cfg] of Object.entries(toMerge)) {
+      mergedProviders[name] = { ...(mergedProviders[name] || {}), ...cfg };
+    }
+    return {
+      ...current,
+      preferredProvider: config.preferredProvider !== undefined ? config.preferredProvider : current.preferredProvider,
+      providers: mergedProviders,
+    };
+  });
+  return c.json({ success: true });
+});
+
+adminRoutes.put('/llm-config/models', zodV('json', adminModelsUpdateSchema), async (c) => {
+  const { provider, models } = c.req.valid('json');
+  await savePlatformLlmConfig((current) => ({
+    ...current,
+    customModels: { ...(current.customModels || {}), [provider]: models },
+  }));
+  return c.json({ success: true, data: { provider, count: models.length } });
+});
+
+adminRoutes.delete('/llm-config/models', async (c) => {
+  const provider = c.req.query('provider');
+  if (!provider || !PROVIDER_NAMES.includes(provider as any)) {
+    return c.json({ success: false, error: { code: '3002', message: '无效的 provider' } }, 400);
+  }
+  await savePlatformLlmConfig((current) => {
+    const customModels = { ...(current.customModels || {}) };
+    delete customModels[provider];
+    return { ...current, customModels };
+  });
+  return c.json({ success: true, data: { provider, models: PROVIDER_META[provider].models } });
+});
+
+const PURPOSE_LABELS: Record<string, string> = {
+  content_generate: '文章生成',
+  content_regenerate: '文章重新生成',
+  topic_generate: '话题生成',
+  keyword_distill: '关键词蒸馏',
+  keyword_verify: '关键词验证',
+  quality_check: '质量检查',
+  citation_monitor: '引用监测',
+  other: '其他',
+};
+
+adminRoutes.get('/llm-config/usage', async (c) => {
+  const days = parseInt(c.req.query('days') || '30', 10);
+  const since = new Date();
+  since.setDate(since.getDate() - days);
+
+  const logs = await prisma.lLMCallLog.findMany({
+    where: { createdAt: { gte: since } },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const byProvider: Record<string, { calls: number; success: number; tokens: number; latencySum: number }> = {};
+  const byPurpose: Record<string, { calls: number; tokens: number }> = {};
+  const dailyTokens: Record<string, number> = {};
+
+  for (const log of logs) {
+    if (!byProvider[log.provider]) byProvider[log.provider] = { calls: 0, success: 0, tokens: 0, latencySum: 0 };
+    const p = byProvider[log.provider];
+    p.calls++;
+    if (log.success) p.success++;
+    p.tokens += log.tokensUsed;
+    p.latencySum += log.latencyMs;
+
+    const purpose = log.purpose || 'other';
+    if (!byPurpose[purpose]) byPurpose[purpose] = { calls: 0, tokens: 0 };
+    byPurpose[purpose].calls++;
+    byPurpose[purpose].tokens += log.tokensUsed;
+
+    const day = log.createdAt.toISOString().split('T')[0];
+    dailyTokens[day] = (dailyTokens[day] || 0) + log.tokensUsed;
+  }
+
+  return c.json({
+    success: true,
+    data: {
+      period: { days, since: since.toISOString() },
+      totalCalls: logs.length,
+      totalTokens: logs.reduce((s, l) => s + l.tokensUsed, 0),
+      byProvider: Object.entries(byProvider).map(([name, v]) => ({
+        provider: name,
+        label: PROVIDER_META[name]?.label || name,
+        calls: v.calls,
+        successRate: v.calls > 0 ? Math.round((v.success / v.calls) * 100) : 0,
+        avgLatencyMs: v.calls > 0 ? Math.round(v.latencySum / v.calls) : 0,
+        tokens: v.tokens,
+      })),
+      byPurpose: Object.entries(byPurpose).map(([purpose, v]) => ({
+        purpose,
+        label: PURPOSE_LABELS[purpose] || purpose,
+        calls: v.calls,
+        tokens: v.tokens,
+      })),
+      dailyTokens: Object.entries(dailyTokens)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, tokens]) => ({ date, tokens })),
     },
   });
 });
@@ -516,9 +833,13 @@ const geoInstructionUpdateSchema = z.object({
   contentRules: z.string().min(1).optional(),
   topicStrategy: z.string().min(1).optional(),
   publishAdvice: z.string().min(1).optional(),
-  platformWeights: z.record(z.number()).optional(),
+  platformWeights: z.record(z.string(), z.number()).optional(),
   wordCountRange: z.string().max(50).optional(),
   enabled: z.boolean().optional(),
+  distillFocusedScoreDesc: z.string().optional(),
+  distillFocusedExtra: z.string().optional(),
+  distillBroadScoreDesc: z.string().optional(),
+  distillBroadExtra: z.string().optional(),
 });
 
 adminRoutes.patch('/geo-instructions/:engineKey', zodV('json', geoInstructionUpdateSchema), async (c) => {
@@ -530,9 +851,13 @@ adminRoutes.patch('/geo-instructions/:engineKey', zodV('json', geoInstructionUpd
     return c.json({ success: false, error: { code: '1002', message: '指令不存在' } }, 404);
   }
 
+  const { platformWeights, ...rest } = body;
   const updated = await prisma.geoInstruction.update({
     where: { engineKey },
-    data: body,
+    data: {
+      ...rest,
+      ...(platformWeights !== undefined ? { platformWeights: platformWeights as any } : {}),
+    },
   });
   return c.json({ success: true, data: updated });
 });

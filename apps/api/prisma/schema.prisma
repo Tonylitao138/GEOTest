@@ -43,7 +43,6 @@ enum UserRole {
   SUPER_ADMIN
   OWNER
   OPERATOR
-  VIEWER
 }
 
 enum UserStatus {
@@ -55,10 +54,10 @@ enum UserStatus {
 enum PlanType {
   FREE
   REFERRAL
-  YEARLY_STARTER
-  YEARLY_PRO
-  YEARLY_ULTIMATE
   SPECIAL
+  BASIC
+  PRO
+  ULTIMATE
 }
 
 // 特殊账户权益配置（由 SUPER_ADMIN 管理）
@@ -88,6 +87,7 @@ model Subscription {
   userId         String             @unique
   planType       PlanType
   status         SubscriptionStatus @default(ACTIVE)
+  billingCycle   String             @default("yearly") // "monthly" | "yearly"
   currentPeriodStart DateTime
   currentPeriodEnd   DateTime
   cancelledAt    DateTime?
@@ -124,6 +124,7 @@ enum UsageType {
   ARTICLE_GENERATE
   KEYWORD_DISTILL
   PUBLISH
+  GEO_ANALYZE
 }
 
 model BoosterPurchase {
@@ -292,6 +293,12 @@ model GeoInstruction {
   platformWeights Json?
   wordCountRange  String?
   enabled         Boolean  @default(true)
+  // 关键词蒸馏：精准锚定模式可编辑内容
+  distillFocusedScoreDesc   String?  @db.Text
+  distillFocusedExtra       String?  @db.Text
+  // 关键词蒸馏：泛化探索模式可编辑内容
+  distillBroadScoreDesc     String?  @db.Text
+  distillBroadExtra         String?  @db.Text
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
 
@@ -487,12 +494,17 @@ model Citation {
   extractedKeywords Json?
   similarity        Float?
   detectedAt        DateTime @default(now())
+  // V2 新增：引用分级
+  strength          String?  // 'strong' | 'medium' | 'weak' | null
+  matchedUrl        String?
+  matchedPhrase     String?
 
   publication Publication @relation(fields: [publicationId], references: [id])
   persona     Persona?    @relation(fields: [personaId], references: [id])
 
   @@index([aiModel, detectedAt])
   @@index([publicationId])
+  @@index([strength])
   @@map("citations")
 }
 
@@ -672,4 +684,31 @@ model GalleryImage {
 
   @@index([companyId, albumName])
   @@map("gallery_images")
+}
+
+// ==================== 站内通知 ====================
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  type      String   // 'citation_remind_72h' | 'citation_auto_done' | 'system'
+  title     String
+  body      String   @db.Text
+  linkUrl   String?  // 跳转链接（如 /analytics/citations）
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, read, createdAt])
+  @@map("notifications")
+}
+
+// ==================== 平台配置（超级管理员） ====================
+
+model SystemConfig {
+  id        String   @id @default(uuid())
+  key       String   @unique  // 如 llm_providers
+  value     Json     // 平台级 LLM API Key、开关、模型列表等
+  updatedAt DateTime @updatedAt
+
+  @@map("system_configs")
 }

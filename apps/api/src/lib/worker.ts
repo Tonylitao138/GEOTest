@@ -23,11 +23,12 @@ async function processJob(bullJob: Job<QueueJobData>): Promise<void> {
         jobId,
         userId,
         payload.keywords,
+        payload.provider,
       );
       break;
 
     case 'content_generate': {
-      await generateContent(payload.topicId, jobId, userId, payload.opts);
+      await generateContent(payload.topicId, jobId, userId, payload.opts || (payload.provider ? { provider: payload.provider } : undefined));
       const genJob = await prisma.job.findUnique({ where: { id: jobId } });
       if (genJob?.status === 'COMPLETED' && genJob.result) {
         const contentId = (genJob.result as any).contentId;
@@ -59,6 +60,9 @@ async function processJob(bullJob: Job<QueueJobData>): Promise<void> {
         jobId,
         payload.seedKeywords || [],
         payload.region || '',
+        payload.mode || 'focused',
+        userId,
+        payload.provider,
       );
       break;
 

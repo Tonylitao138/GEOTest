@@ -3,10 +3,9 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
-import { createCashierOrder, verifyNotifySign, queryOrder } from '../lib/payment';
+import { createCashierOrder, verifyNotifySign, queryOrder, parseOrderQueryIfPaid } from '../lib/payment';
 import { PLANS, BOOSTER_PACKS } from '@geo/shared';
 import crypto from 'crypto';
-
 export const paymentRoutes = new Hono();
 
 function generateOutTradeNo() {
@@ -15,9 +14,101 @@ function generateOutTradeNo() {
   return `GEO${ts}${rand}`.toUpperCase();
 }
 
+function paidAmountMatches(moneyStr: string, totalFeeCents: number): boolean {
+  const n = parseFloat(String(moneyStr).trim());
+  if (Number.isNaN(n)) return false;
+  return Math.round(n * 100) === totalFeeCents;
+}
+
+function parseBillingCycleFromAttach(attach: string): 'monthly' | 'yearly' {
+  try {
+    const j = JSON.parse(attach);
+    return j?.billingCycle === 'monthly' ? 'monthly' : 'yearly';
+  } catch {
+    return 'yearly';
+  }
+}
+
+/** 支付成功后的幂等履约：仅当订单仍为 PENDING 时更新为 PAID 并开通套餐/充值包 */
+async function fulfillPaidOrder(
+  outTradeNo: string,
+  meta: { orderNo: string; payNo: string },
+  attachHint?: string,
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const order = await tx.paymentOrder.findUnique({ where: { outTradeNo } });
+    if (!order || order.status !== 'PENDING') return;
+
+    const updated = await tx.paymentOrder.updateMany({
+      where: { outTradeNo, status: 'PENDING' },
+      data: {
+        status: 'PAID',
+        orderNo: meta.orderNo || null,
+        payNo: meta.payNo || null,
+        paidAt: new Date(),
+      },
+    });
+    if (updated.count === 0) return;
+
+    const billingCycle = parseBillingCycleFromAttach(attachHint || '');
+
+    if (order.type === 'UPGRADE') {
+      const planType = order.targetId as 'BASIC' | 'PRO' | 'ULTIMATE';
+      const now = new Date();
+      const periodEnd = new Date(now);
+      if (billingCycle === 'monthly') {
+        periodEnd.setMonth(periodEnd.getMonth() + 1);
+      } else {
+        periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+      }
+      await tx.user.update({
+        where: { id: order.userId },
+        data: { planType },
+      });
+      await tx.subscription.upsert({
+        where: { userId: order.userId },
+        update: {
+          planType,
+          status: 'ACTIVE',
+          billingCycle,
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+          cancelledAt: null,
+        },
+        create: {
+          userId: order.userId,
+          planType,
+          status: 'ACTIVE',
+          billingCycle,
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+        },
+      });
+    } else if (order.type === 'BOOSTER') {
+      const pack = BOOSTER_PACKS.find((p) => p.id === order.targetId);
+      if (pack) {
+        const now = new Date();
+        const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        await tx.boosterPurchase.create({
+          data: {
+            userId: order.userId,
+            packId: pack.id,
+            articles: pack.articles,
+            distills: pack.distills,
+            publishes: pack.publishes,
+            priceCents: pack.priceCents,
+            periodKey,
+          },
+        });
+      }
+    }
+  });
+}
+
 // POST /payment/create-upgrade — 创建套餐升级支付订单
 const createUpgradeSchema = z.object({
-  planType: z.enum(['YEARLY_STARTER', 'YEARLY_PRO', 'YEARLY_ULTIMATE']),
+  planType: z.enum(['BASIC', 'PRO', 'ULTIMATE']),
+  billingCycle: z.enum(['monthly', 'yearly']).optional().default('yearly'),
 });
 
 paymentRoutes.post(
@@ -27,15 +118,19 @@ paymentRoutes.post(
   zValidator('json', createUpgradeSchema),
   async (c) => {
     const user = c.get('user');
-    const { planType } = c.req.valid('json');
+    const { planType, billingCycle } = c.req.valid('json');
 
-    const plan = PLANS[planType];
-    if (!plan || plan.priceCentsYearly <= 0) {
+    const plan = PLANS[planType as keyof typeof PLANS];
+    if (!plan) {
       return c.json({ success: false, error: { code: '1001', message: '无效套餐' } }, 400);
     }
 
     const outTradeNo = generateOutTradeNo();
-    const totalFee = plan.priceCentsYearly;
+    // 按计费周期选择价格：月付取 priceCentsMonthly，年付取 priceCentsYearly
+    const totalFee = billingCycle === 'monthly' ? plan.priceCentsMonthly : plan.priceCentsYearly;
+    if (totalFee <= 0) {
+      return c.json({ success: false, error: { code: '1001', message: '无效套餐价格' } }, 400);
+    }
     const totalYuan = (totalFee / 100).toFixed(2);
 
     const returnUrl = `${process.env.WEB_URL || 'http://localhost:3000'}/account?payment=success`;
@@ -46,7 +141,7 @@ paymentRoutes.post(
         outTradeNo,
         totalFee: totalYuan,
         body: `GEO ${plan.name}`,
-        attach: JSON.stringify({ type: 'UPGRADE', userId: user.userId, planType }),
+        attach: JSON.stringify({ type: 'UPGRADE', userId: user.userId, planType, billingCycle }),
         returnUrl,
       });
     } catch (err: any) {
@@ -170,62 +265,12 @@ paymentRoutes.post('/notify', async (c) => {
     return c.text('SUCCESS');
   }
 
-  await prisma.paymentOrder.update({
-    where: { outTradeNo },
-    data: { status: 'PAID', orderNo, payNo, paidAt: new Date() },
-  });
-
-  let attachData: any = {};
-  try { attachData = JSON.parse(attach); } catch {}
-
-  if (order.type === 'UPGRADE') {
-    const planType = order.targetId as any;
-    const now = new Date();
-    const periodEnd = new Date(now);
-    periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: order.userId },
-        data: { planType },
-      }),
-      prisma.subscription.upsert({
-        where: { userId: order.userId },
-        update: {
-          planType,
-          status: 'ACTIVE',
-          currentPeriodStart: now,
-          currentPeriodEnd: periodEnd,
-          cancelledAt: null,
-        },
-        create: {
-          userId: order.userId,
-          planType,
-          status: 'ACTIVE',
-          currentPeriodStart: now,
-          currentPeriodEnd: periodEnd,
-        },
-      }),
-    ]);
-  } else if (order.type === 'BOOSTER') {
-    const pack = BOOSTER_PACKS.find((p) => p.id === order.targetId);
-    if (pack) {
-      const now = new Date();
-      const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-
-      await prisma.boosterPurchase.create({
-        data: {
-          userId: order.userId,
-          packId: pack.id,
-          articles: pack.articles,
-          distills: pack.distills,
-          publishes: pack.publishes,
-          priceCents: pack.priceCents,
-          periodKey,
-        },
-      });
-    }
+  if (!paidAmountMatches(money, order.totalFee)) {
+    console.error('[Payment] 回调金额与订单不一致', { outTradeNo, money, totalFee: order.totalFee });
+    return c.text('FAIL');
   }
+
+  await fulfillPaidOrder(outTradeNo, { orderNo, payNo }, attach);
 
   return c.text('SUCCESS');
 });
@@ -235,8 +280,32 @@ paymentRoutes.get('/status/:outTradeNo', requireAuth, async (c) => {
   const { outTradeNo } = c.req.param();
   const user = c.get('user');
 
-  const order = await prisma.paymentOrder.findUnique({ where: { outTradeNo } });
+  let order = await prisma.paymentOrder.findUnique({ where: { outTradeNo } });
   if (!order || order.userId !== user.userId) {
+    return c.json({ success: false, error: { code: '1002', message: '订单不存在' } }, 404);
+  }
+
+  if (order.status === 'PENDING' && order.expiredAt >= new Date()) {
+    try {
+      const raw = await queryOrder(outTradeNo);
+      const paid = parseOrderQueryIfPaid(raw);
+      if (
+        paid &&
+        (!paid.money || paidAmountMatches(paid.money, order.totalFee))
+      ) {
+        await fulfillPaidOrder(
+          outTradeNo,
+          { orderNo: paid.orderNo, payNo: paid.payNo },
+          paid.attach,
+        );
+        order = await prisma.paymentOrder.findUnique({ where: { outTradeNo } });
+      }
+    } catch (e) {
+      console.error('[Payment] 轮询补查订单失败', outTradeNo, e);
+    }
+  }
+
+  if (!order) {
     return c.json({ success: false, error: { code: '1002', message: '订单不存在' } }, 404);
   }
 

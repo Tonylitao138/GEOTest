@@ -5,12 +5,36 @@ import { useRouter, useParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
 import { Pencil, Save, X, ImagePlus, CheckCircle, Search, Tag } from 'lucide-react';
+import { ModelSelector } from '@/components/ui/model-selector';
 
 const API_BASE = '';
 
 interface TopicKeywords {
   main?: string[];
   longTail?: string[];
+}
+
+interface DimensionScore {
+  score: number;
+  weight: number;
+  weighted: number;
+  items: string[];
+}
+
+interface QualityReport {
+  overallScore: number;
+  passed: boolean;
+  checks: Array<{ rule: string; name: string; passed: boolean; detail: string; fix?: string }>;
+  createdAt: string;
+  // V2 字段（按套餐返回）
+  grade?: 'A' | 'B' | 'C' | 'D' | 'F';
+  dimensionScores?: {
+    authority: DimensionScore;
+    relevance: DimensionScore;
+    structure: DimensionScore;
+    userValue: DimensionScore;
+  };
+  deductions?: Array<{ rule: string; name: string; score: number; priority: 'P0' | 'P1' | 'P2'; detail: string; fix: string }>;
 }
 
 interface ContentDetail {
@@ -24,7 +48,7 @@ interface ContentDetail {
   topicTitle?: string;
   topicKeywords?: TopicKeywords;
   createdAt: string;
-  qualityReports?: Array<{ overallScore: number; passed: boolean; checks: any[]; createdAt: string }>;
+  qualityReports?: QualityReport[];
 }
 
 interface Version {
@@ -67,6 +91,8 @@ export default function ContentDetailPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [matchCount, setMatchCount] = useState(0);
   const [checking, setChecking] = useState(false);
+  const [regenProvider, setRegenProvider] = useState('');
+  const [fullReport, setFullReport] = useState<QualityReport | null>(null);
 
   const REGEN_JOB_KEY = `regen_job_${id}`;
 
@@ -77,6 +103,7 @@ export default function ContentDetailPage() {
     if (savedVer) setSelectedVersion(Number(savedVer));
     loadContent();
     loadVersions();
+    loadFullReport();
     resumeRegenJob();
   }, [router, id]);
 
@@ -95,6 +122,13 @@ export default function ContentDetailPage() {
     try {
       const data = await apiFetch<Version[]>(`/content/${id}/versions`);
       setVersions(data);
+    } catch {}
+  }
+
+  async function loadFullReport() {
+    try {
+      const data = await apiFetch<QualityReport>(`/quality/report/${id}`);
+      setFullReport(data);
     } catch {}
   }
 
@@ -171,7 +205,7 @@ export default function ContentDetailPage() {
     try {
       const data = await apiFetch<{ jobId: string }>(`/content/${id}/regenerate`, {
         method: 'POST',
-        body: { angle },
+        body: { angle, provider: regenProvider || undefined },
       });
       sessionStorage.setItem(REGEN_JOB_KEY, JSON.stringify({ jobId: data.jobId, angle }));
       await pollRegenJob(data.jobId, angle);
@@ -242,7 +276,8 @@ export default function ContentDetailPage() {
     try {
       const body: { contentId: string; version?: number } = { contentId: id };
       if (selectedVersion) body.version = selectedVersion;
-      await apiFetch('/quality/check', { method: 'POST', body });
+      const result = await apiFetch<QualityReport>('/quality/check', { method: 'POST', body });
+      setFullReport(result);
       await loadContent();
       setFeedback('质检完成');
       setTimeout(() => setFeedback(''), 2000);
@@ -265,7 +300,7 @@ export default function ContentDetailPage() {
     sessionStorage.setItem('last_viewed_version_llm', displayLlm || '');
   }, [content, displayWordCount, displayLlm]);
 
-  const report = content?.qualityReports?.[0];
+  const report = fullReport ?? (content?.qualityReports?.[0] as QualityReport | undefined);
 
   if (loading) return <div className="flex items-center justify-center min-h-screen text-muted-foreground">加载中...</div>;
   if (!content) return <div className="flex items-center justify-center min-h-screen text-muted-foreground">内容不存在</div>;
@@ -467,20 +502,84 @@ export default function ContentDetailPage() {
           </button>
 
           {report && (
-            <div className="border border-border rounded-lg p-4 space-y-3 bg-card">
+            <div className="border border-border rounded-lg p-4 space-y-4 bg-card">
               <h3 className="text-sm font-medium text-foreground">质量报告</h3>
-              <div className={`text-2xl font-bold ${report.passed ? 'text-emerald-600' : 'text-destructive'}`}>
-                {report.overallScore} 分
+
+              {/* 总分 + 等级 */}
+              <div className="flex items-end gap-3">
+                <div className={`text-3xl font-bold ${report.passed ? 'text-emerald-600' : 'text-destructive'}`}>
+                  {report.overallScore}
+                </div>
+                <div className="text-sm text-muted-foreground mb-0.5">/ 100</div>
+                {report.grade && (
+                  <div className={`ml-auto text-lg font-bold px-2.5 py-0.5 rounded-md ${
+                    report.grade === 'A' ? 'bg-emerald-100 text-emerald-700' :
+                    report.grade === 'B' ? 'bg-blue-100 text-blue-700' :
+                    report.grade === 'C' ? 'bg-amber-100 text-amber-700' :
+                    report.grade === 'D' ? 'bg-orange-100 text-orange-700' :
+                    'bg-red-100 text-red-700'
+                  }`}>{report.grade}</div>
+                )}
               </div>
-              <div className="space-y-1">
-                {(report.checks as any[]).map((check: any, i: number) => (
+
+              {/* 四维评分（BASIC 及以上） */}
+              {report.dimensionScores && (
+                <div className="space-y-1.5">
+                  {([
+                    { key: 'authority', label: '权威性', color: 'bg-purple-500' },
+                    { key: 'relevance', label: '相关性', color: 'bg-blue-500' },
+                    { key: 'structure', label: '结构性', color: 'bg-indigo-500' },
+                    { key: 'userValue', label: '用户价值', color: 'bg-teal-500' },
+                  ] as const).map(({ key, label, color }) => {
+                    const dim = report.dimensionScores![key];
+                    return (
+                      <div key={key}>
+                        <div className="flex items-center justify-between text-xs mb-0.5">
+                          <span className="text-muted-foreground">{label}</span>
+                          <span className="font-medium text-foreground">{dim.score}</span>
+                        </div>
+                        <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                          <div className={`h-full ${color} rounded-full transition-all`} style={{ width: `${dim.score}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 扣分项明细（PRO 及以上） */}
+              {report.deductions && report.deductions.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-foreground">扣分项明细</div>
+                  {report.deductions.map((d, i) => (
+                    <div key={i} className="rounded-md border border-destructive/20 bg-destructive/5 p-2.5 text-xs space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          d.priority === 'P0' ? 'bg-red-100 text-red-700' :
+                          d.priority === 'P1' ? 'bg-orange-100 text-orange-700' :
+                          'bg-gray-100 text-gray-600'
+                        }`}>{d.priority}</span>
+                        <span className="font-medium text-destructive">{d.name}</span>
+                        <span className="ml-auto text-destructive font-semibold">{d.score}</span>
+                      </div>
+                      <p className="text-muted-foreground">{d.detail}</p>
+                      <p className="text-amber-600">建议：{d.fix}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 检测项列表（基础展示） */}
+              <div className="space-y-1 pt-1 border-t border-border">
+                <div className="text-xs font-medium text-foreground mb-1.5">检测项</div>
+                {report.checks.map((check, i) => (
                   <div key={i} className="text-xs">
                     <div className="flex items-center gap-1.5">
                       <span>{check.passed ? '✓' : '✗'}</span>
                       <span className={check.passed ? 'text-emerald-600' : 'text-destructive'}>{check.name}</span>
                       {check.detail && <span className="text-muted-foreground">— {check.detail}</span>}
                     </div>
-                    {!check.passed && check.fix && (
+                    {!check.passed && check.fix && !report.deductions && (
                       <p className="ml-5 mt-0.5 text-amber-600">{check.fix}</p>
                     )}
                   </div>
@@ -490,7 +589,10 @@ export default function ContentDetailPage() {
           )}
 
           <div className="border border-border rounded-lg p-4 space-y-3 bg-card">
-            <h3 className="text-sm font-medium text-foreground">换个角度重新生成</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-medium text-foreground">换个角度重新生成</h3>
+              <ModelSelector value={regenProvider} onChange={setRegenProvider} />
+            </div>
             <p className="text-xs text-muted-foreground leading-relaxed">同一关键词用不同写作角度生成多篇文章，可覆盖更多 AI 搜索提问方式，提升被引用概率</p>
             <div className="space-y-2">
               {([

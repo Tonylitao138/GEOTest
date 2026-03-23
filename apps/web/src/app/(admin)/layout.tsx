@@ -8,6 +8,7 @@ import {
   Users,
   CreditCard,
   Cpu,
+  BarChart3,
   Database,
   ArrowLeft,
   Shield,
@@ -19,9 +20,10 @@ import { getUser } from '@/lib/auth';
 const ADMIN_MENU = [
   { title: '运营总览', href: '/admin', icon: LayoutDashboard },
   { title: '用户管理', href: '/admin/users', icon: Users },
-  { title: '特殊账户', href: '/admin/special-accounts', icon: Star },
+  { title: '账户与权限管理', href: '/admin/special-accounts', icon: Star },
   { title: '订单管理', href: '/admin/orders', icon: CreditCard },
-  { title: 'LLM 监控', href: '/admin/llm', icon: Cpu },
+  { title: 'LLM 配置', href: '/admin/llm-config', icon: Cpu },
+  { title: 'LLM 监控', href: '/admin/llm', icon: BarChart3 },
   { title: 'GEO 指令', href: '/admin/geo-instructions', icon: ScrollText },
   { title: '系统信息', href: '/admin/system', icon: Database },
 ];
@@ -55,7 +57,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             const Icon = item.icon;
             const isActive = item.href === '/admin'
               ? pathname === '/admin'
-              : pathname.startsWith(item.href);
+              : pathname === item.href || pathname.startsWith(item.href + '/');
             return (
               <Link
                 key={item.href}

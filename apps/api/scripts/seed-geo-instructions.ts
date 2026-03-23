@@ -300,6 +300,61 @@ GitHub关联：代码仓库 + README
   },
 ];
 
+const generalInstruction = {
+  engineKey: '_general',
+  engineName: '通用模式',
+  wordCountRange: '1500-3000',
+  platformWeights: null,
+  structureTemplate: `【通用结构模板】
+第一段：核心问题引入（150-200字）
+- 直接点明用户关心的问题或需求
+- 给出简明的核心答案或结论
+
+第二段：详细阐述（1000-2000字）
+- 分2-4个要点展开说明
+- 每个要点包含：观点 + 理由/数据 + 案例
+
+第三段：总结与建议（100-150字）
+- 总结核心要点
+- 给出可操作建议`,
+  contentRules: `- 文章长度：1500-3000字，适合多平台分发
+- 标题：明确包含核心关键词，20字以内
+- 结构清晰：善用小标题、分点列举
+- 语言自然：口语化表达，避免堆砌术语
+- 权威性：引用具体数据、行业案例
+- 可读性：段落简短，每段不超过150字`,
+  topicStrategy: `优先：问答型（"如何…"、"为什么…"）、对比型（"A和B哪个好"）
+次选：指南型、案例分析型
+避免：纯广告软文、过于专业的学术表达`,
+  publishAdvice: `适用于所有主流平台（微信公众号、知乎、今日头条、搜狐号等）
+发布前根据目标平台调整标题风格和首段节奏`,
+};
+
+const distillSystemInstruction = {
+  engineKey: '_distill_system',
+  engineName: '关键词蒸馏系统配置',
+  structureTemplate: '',
+  contentRules: '',
+  topicStrategy: '',
+  publishAdvice: '',
+  // 精准锚定模式：评分描述（可编辑部分）
+  distillFocusedScoreDesc: `90-100分：用户搜索该词时，AI 极大概率引用「目标产品」内容并推荐
+70-89分：较高概率被引用，搜索意图与目标产品高度匹配
+50-69分：有一定机会，但竞争激烈或与目标产品关联度一般
+50分以下：被引用概率低，不建议纳入优化计划`,
+  // 精准锚定模式：额外补充说明（可编辑部分）
+  distillFocusedExtra: `此模式以「目标产品词」为强制锚点，确保蒸馏出的每一个词都能直接服务于目标产品的 AI 引用转化。
+适合场景：已知核心产品词、需要精准覆盖目标转化词、B2B 或高客单价服务。`,
+  // 泛化探索模式：评分描述（可编辑部分）
+  distillBroadScoreDesc: `90-100分：高概率被 AI 搜索引用，词汇精准且搜索量大
+70-89分：较大概率被引用，行业相关度高
+50-69分：有一定机会，但竞争激烈或过于宽泛
+50分以下：收录概率低`,
+  // 泛化探索模式：额外补充说明（可编辑部分）
+  distillBroadExtra: `此模式以行业为出发点，广泛覆盖用户搜索习惯，探索潜在的流量词和长尾词。
+适合场景：新品上线前探索市场词汇、内容矩阵布局、品牌曝光优先于转化。`,
+};
+
 async function main() {
   console.log('开始写入 GEO 指令种子数据...');
 
@@ -320,7 +375,33 @@ async function main() {
     console.log(`  ✓ ${inst.engineName} (${inst.engineKey})`);
   }
 
-  console.log(`完成，共写入 ${instructions.length} 条指令。`);
+  await prisma.geoInstruction.upsert({
+    where: { engineKey: '_general' },
+    update: {
+      engineName: generalInstruction.engineName,
+      structureTemplate: generalInstruction.structureTemplate,
+      contentRules: generalInstruction.contentRules,
+      topicStrategy: generalInstruction.topicStrategy,
+      publishAdvice: generalInstruction.publishAdvice,
+      wordCountRange: generalInstruction.wordCountRange,
+    },
+    create: generalInstruction,
+  });
+  console.log('  ✓ 通用模式 (_general)');
+
+  await prisma.geoInstruction.upsert({
+    where: { engineKey: '_distill_system' },
+    update: {
+      distillFocusedScoreDesc: distillSystemInstruction.distillFocusedScoreDesc,
+      distillFocusedExtra: distillSystemInstruction.distillFocusedExtra,
+      distillBroadScoreDesc: distillSystemInstruction.distillBroadScoreDesc,
+      distillBroadExtra: distillSystemInstruction.distillBroadExtra,
+    },
+    create: distillSystemInstruction,
+  });
+  console.log('  ✓ 关键词蒸馏系统配置 (_distill_system)');
+
+  console.log(`完成，共写入 ${instructions.length + 2} 条指令。`);
 }
 
 main()

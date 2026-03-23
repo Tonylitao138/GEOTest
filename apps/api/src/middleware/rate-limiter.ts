@@ -21,7 +21,7 @@ interface RateLimitConfig {
 }
 
 const ROUTE_LIMITS: Record<string, RateLimitConfig> = {
-  '/api/v1/auth':       { windowMs: 60_000, maxRequests: 10 },
+  '/api/v1/auth':       { windowMs: 60_000, maxRequests: 30 },
   '/api/v1/content':    { windowMs: 60_000, maxRequests: 20 },
   '/api/v1/topics':     { windowMs: 60_000, maxRequests: 20 },
   '/api/v1/keywords':   { windowMs: 60_000, maxRequests: 15 },
@@ -40,8 +40,21 @@ function getConfig(path: string): RateLimitConfig {
 }
 
 export const rateLimiter: MiddlewareHandler = async (c, next) => {
-  const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip') || 'unknown';
   const path = new URL(c.req.url).pathname;
+
+  // 支付异步通知由平台多次重试，不可与普通 /payment 接口共用低频限流
+  if (path === '/api/v1/payment/notify') {
+    await next();
+    return;
+  }
+
+  // 管理员路由不做限流
+  if (path.startsWith('/api/v1/admin')) {
+    await next();
+    return;
+  }
+
+  const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip') || 'unknown';
   const config = getConfig(path);
 
   const bucketKey = `${ip}:${path.split('/').slice(0, 4).join('/')}`;

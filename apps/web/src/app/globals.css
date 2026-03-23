@@ -41,29 +41,60 @@
   --radius: 0.5rem;
 }
 
-/* Dark mode (Raycast style - Deep blacks, subtle grays) */
+/* 系统偏好暗色时兜底（未手动选择时生效，html 没有 .light class） */
 @media (prefers-color-scheme: dark) {
-  :root {
+  html:not(.light) {
     --background: #0f0f0f;
     --foreground: #eeeeee;
-    
     --card: #151515;
     --card-foreground: #eeeeee;
-    
     --muted: #1c1c1c;
     --muted-foreground: #888888;
-    
     --border: #282828;
-    
     --primary: #eeeeee;
     --primary-foreground: #0f0f0f;
     --accent: #8a95ff;
     --accent-soft: rgba(138, 149, 255, 0.14);
     --accent-border: rgba(138, 149, 255, 0.34);
-    
     --destructive: #ef4444;
     --destructive-foreground: #ffffff;
   }
+}
+
+/* 手动指定暗色模式（html.dark class） */
+html.dark {
+  --background: #0f0f0f;
+  --foreground: #eeeeee;
+  --card: #151515;
+  --card-foreground: #eeeeee;
+  --muted: #1c1c1c;
+  --muted-foreground: #888888;
+  --border: #282828;
+  --primary: #eeeeee;
+  --primary-foreground: #0f0f0f;
+  --accent: #8a95ff;
+  --accent-soft: rgba(138, 149, 255, 0.14);
+  --accent-border: rgba(138, 149, 255, 0.34);
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+}
+
+/* 手动指定亮色模式（html.light class），覆盖系统暗色偏好 */
+html.light {
+  --background: #fdfdfd;
+  --foreground: #111111;
+  --card: #ffffff;
+  --card-foreground: #111111;
+  --muted: #f3f3f3;
+  --muted-foreground: #666666;
+  --border: #e5e5e5;
+  --primary: #111111;
+  --primary-foreground: #ffffff;
+  --accent: #5b6cff;
+  --accent-soft: rgba(91, 108, 255, 0.12);
+  --accent-border: rgba(91, 108, 255, 0.28);
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
 }
 
 body {
@@ -122,10 +153,43 @@ input::placeholder, textarea::placeholder {
 }
 
 @media (prefers-color-scheme: dark) {
-  .glass-effect {
+  html:not(.light) .glass-effect {
     background-color: rgba(21, 21, 21, 0.85);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 16px 32px rgba(0, 0, 0, 0.6);
+  }
+}
+
+html.dark .glass-effect {
+  background-color: rgba(21, 21, 21, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.6);
+}
+
+html.light .glass-effect {
+  background-color: rgba(253, 253, 253, 0.85);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.04);
+}
+
+/* 管理后台 · 账户与权限管理页：暗色下原生 select 展开项与系统弹出层可读 */
+html.dark .account-permissions-page {
+  color-scheme: dark;
+}
+html.dark .account-permissions-page select option,
+html.dark .account-permissions-page select optgroup {
+  background-color: var(--card);
+  color: var(--foreground);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not(.light) .account-permissions-page {
+    color-scheme: dark;
+  }
+  html:not(.light) .account-permissions-page select option,
+  html:not(.light) .account-permissions-page select optgroup {
+    background-color: var(--card);
+    color: var(--foreground);
   }
 }
 

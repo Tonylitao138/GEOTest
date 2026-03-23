@@ -5,48 +5,20 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
-import { FileEdit, Check, Loader2, AlertCircle, ArrowRight, KeyRound, Lock, X, Zap } from 'lucide-react';
+import { FileEdit, Check, Loader2, AlertCircle, ArrowRight, KeyRound } from 'lucide-react';
+import { ModelSelector } from '@/components/ui/model-selector';
+import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
+
+const PROVIDER_LABEL: Record<string, string> = {
+  deepseek: 'DeepSeek', qwen: '通义千问', doubao: '豆包',
+  wenxin: '文心一言', kimi: 'Kimi', zhipu: '智谱清言', spark: '讯飞星火', hunyuan: '腾讯混元',
+};
+function providerLabel(provider: string) {
+  return provider ? (PROVIDER_LABEL[provider] || provider) : 'LLM';
+}
 
 interface QuotaInfo { used: number; limit: number; remaining: number; }
 
-function UpgradeModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-card rounded-lg shadow-2xl w-full max-w-md p-8 text-center">
-        <button onClick={onClose} className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-muted-foreground hover:bg-muted/80 transition-colors cursor-pointer">
-          <X size={16} />
-        </button>
-        <div className="w-14 h-14 rounded-lg bg-muted flex items-center justify-center mx-auto mb-5">
-          <Lock size={24} className="text-foreground" />
-        </div>
-        <h2 className="text-xl font-bold text-foreground mb-2">需要升级才能继续</h2>
-        <p className="text-sm text-muted-foreground mb-6 leading-relaxed">
-          注册体验版仅提供 1 次关键词蒸馏。<br />
-          升级基础版，每月可生成话题与文章，解锁完整 GEO 流程。
-        </p>
-        <div className="space-y-3 text-left mb-6">
-          {[
-            '基础版 ¥99/月：每月蒸馏 5 次，生成文章 10 篇',
-            'Plus ¥199/月：每月蒸馏 50 次，生成文章 100 篇',
-            'Pro ¥299/月：每月蒸馏 200 次，生成文章 300 篇',
-          ].map((item) => (
-            <div key={item} className="flex items-center gap-2.5 text-sm text-muted-foreground">
-              <Zap size={14} className="text-foreground/80 flex-shrink-0" />
-              {item}
-            </div>
-          ))}
-        </div>
-        <button onClick={onClose} className="w-full py-3 bg-foreground text-background text-sm font-semibold rounded-lg hover:bg-foreground text-background transition-colors cursor-pointer">
-          查看升级方案
-        </button>
-        <button onClick={onClose} className="mt-3 text-xs text-muted-foreground hover:text-muted-foreground transition-colors cursor-pointer">
-          暂不升级
-        </button>
-      </div>
-    </div>
-  );
-}
 
 interface Topic {
   id: string;
@@ -92,9 +64,13 @@ export default function GenerateArticlePage() {
   const [distillQuota, setDistillQuota] = useState<QuotaInfo | null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [recentArticles, setRecentArticles] = useState<{ id: string; title: string; topicTitle?: string }[]>([]);
   const [engines, setEngines] = useState<{ engineKey: string; engineName: string; publishAdvice: string; platformWeights: Record<string, number> | null }[]>([]);
   const [selectedEngine, setSelectedEngine] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState('');
+  const [topicProvider, setTopicProvider] = useState('');
+  const [articleProvider, setArticleProvider] = useState('');
+  const [articleIntent, setArticleIntent] = useState<'tutorial' | 'conversion' | 'case_study' | 'balanced'>('balanced');
 
   const user = getUser();
   const isFree = user?.planType === 'FREE';
@@ -114,9 +90,12 @@ export default function GenerateArticlePage() {
         setSelectedProduct(pid);
         sessionStorage.removeItem('selected_keywords');
         sessionStorage.removeItem('selected_product_id');
+        // 带新关键词进来，清除旧缓存，从第一步干净状态开始
+        sessionStorage.removeItem(TOPIC_STATE_KEY);
       } catch {}
+    } else {
+      restoreTopicState();
     }
-    restoreTopicState();
     loadProducts().then(() => resumeJobs());
     loadDistillQuota();
     loadEngines();
@@ -244,6 +223,10 @@ export default function GenerateArticlePage() {
     try {
       const data = await apiFetch<{ engineKey: string; engineName: string; publishAdvice: string; platformWeights: Record<string, number> | null }[]>('/topics/engines');
       setEngines(data);
+      // 默认选中通用模式
+      if (data.some(e => e.engineKey === '_general')) {
+        setSelectedEngine(prev => prev || '_general');
+      }
     } catch {}
   }
 
@@ -261,7 +244,7 @@ export default function GenerateArticlePage() {
       try {
         const job = await apiFetch<{ status: string; progress: number; error?: string }>(`/jobs/${jobId}`);
         if (job.progress < 30) setGenProgress('正在准备上下文...');
-        else if (job.progress < 70) setGenProgress('LLM 生成话题中...');
+        else if (job.progress < 70) setGenProgress(`${providerLabel(topicProvider)} 生成话题中...`);
         else setGenProgress('即将完成...');
         if (job.status === 'completed') {
           const newTopics = await apiFetch<Topic[]>(`/topics?productId=${selectedProduct}&jobId=${jobId}`);
@@ -290,12 +273,13 @@ export default function GenerateArticlePage() {
     }
     setGenerating(true);
     setError('');
-    setGenProgress('正在生成话题，LLM 分析中...');
+    setGenProgress(`正在生成话题，${providerLabel(topicProvider)} 分析中...`);
     try {
       const body: any = { productId: selectedProduct, count: 10 };
       if (incomingKeywords.length > 0) {
         body.keywords = incomingKeywords.map(k => k.keyword);
       }
+      if (topicProvider) body.provider = topicProvider;
       const data = await apiFetch<{ jobId: string }>('/topics/generate', {
         method: 'POST',
         body,
@@ -303,7 +287,14 @@ export default function GenerateArticlePage() {
       sessionStorage.setItem(TOPIC_JOB_KEY, data.jobId);
       saveTopicState();
       await pollTopicJob(data.jobId);
-    } catch (err: any) { setError(err.message); }
+    } catch (err: any) {
+      const msg = err.message || '';
+      if (isQuotaError(msg)) {
+        setShowUpgrade(true);
+      } else {
+        setError(msg);
+      }
+    }
     finally { setGenerating(false); setGenProgress(''); }
   }
 
@@ -338,7 +329,7 @@ export default function GenerateArticlePage() {
         const topicLabel = topicObj?.title?.slice(0, 20) || `话题${ti + 1}`;
 
         for (let ai = 0; ai < articlesPerTopic; ai++) {
-          setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — LLM 写作中...`);
+          setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — ${providerLabel(articleProvider)} 写作中...`);
 
           try {
             let data: { jobId: string } | null = null;
@@ -346,7 +337,7 @@ export default function GenerateArticlePage() {
               try {
                 data = await apiFetch<{ jobId: string }>('/content/generate', {
                   method: 'POST',
-                  body: { topicId: tid },
+                  body: { topicId: tid, provider: articleProvider || undefined, intent: articleIntent },
                 });
                 break;
               } catch (genErr: any) {
@@ -432,10 +423,9 @@ export default function GenerateArticlePage() {
             }
           } catch (err: any) {
             const msg = err.message || '';
-            console.error(`[文章生成] 异常:`, msg);
-            if (msg.includes('配额') || msg.includes('4003')) {
+            if (isQuotaError(msg)) {
               quotaExhausted = true;
-              setError(`配额不足，已成功生成 ${completed} 篇，剩余 ${total - completed} 篇未生成。请升级套餐后继续。`);
+              setShowUpgrade(true);
               break;
             }
             setError(`生成失败: ${msg}`);
@@ -462,7 +452,14 @@ export default function GenerateArticlePage() {
       } else if (quotaExhausted) {
         // error already set above
       } else {
-        setError(`全部 ${total} 篇文章生成失败，请检查 LLM 服务是否正常`);
+        // 不显示失败提示，而是查询最新文章展示在页面上
+        setGenProgress('');
+        try {
+          const latest = await apiFetch<{ id: string; title: string; topicTitle?: string }[]>('/content');
+          if (latest && latest.length > 0) {
+            setRecentArticles(latest.slice(0, 10));
+          }
+        } catch {}
       }
     } catch (err: any) {
       setError(err.message);
@@ -499,11 +496,11 @@ export default function GenerateArticlePage() {
         <h1 className="text-lg font-bold text-foreground flex items-center gap-2">
           <FileEdit size={20} className="text-foreground" /> 生成文章
         </h1>
-        <p className="text-sm text-muted-foreground mt-1">选择转化目标和话题，批量生成GEO优化文章</p>
+        <p className="text-sm text-muted-foreground mt-1">选择转化目标和文章标题，批量生成GEO优化文章</p>
       </div>
 
       <div className="p-3 rounded-lg bg-muted/50 border border-border text-xs text-muted-foreground leading-relaxed space-y-1">
-        <p><span className="text-foreground font-medium">话题</span> = 文章的选题方向。AI 会根据蒸馏关键词生成话题，每个话题标题都包含你选的关键词。</p>
+        <p><span className="text-foreground font-medium">文章标题</span> = 文章的选题方向。AI 会根据蒸馏关键词生成标题，每个标题都包含你选的关键词。</p>
         <p><span className="text-foreground font-medium">生成文章</span>时，AI 会把企业名称、产品、行业、关键词、知识库内容全部融合写入，自动完成品牌植入和 SEO 优化。</p>
       </div>
 
@@ -523,8 +520,8 @@ export default function GenerateArticlePage() {
       <div className="flex items-center gap-4">
         {[
           { n: 1, label: '选择转化目标' },
-          { n: 2, label: '生成/选择话题' },
-          { n: 3, label: '创建生成任务' },
+          { n: 2, label: '生成/选择标题' },
+          { n: 3, label: '生成文章' },
         ].map((s, i, arr) => (
           <div key={s.n} className="flex items-center gap-2">
             <div className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${
@@ -581,15 +578,15 @@ export default function GenerateArticlePage() {
                       </span>
                     ))}
                   </div>
-                  <p className="text-xs text-foreground">这些关键词将用于生成话题和文章内容</p>
+                  <p className="text-xs text-foreground">这些关键词将用于生成文章标题和内容</p>
                 </div>
               )}
 
               <div className="flex justify-end">
                 <button
-                  onClick={() => setStep(2)}
+                  onClick={() => { setTopics([]); setSelectedTopics(new Set()); setStep(2); }}
                   disabled={!selectedProduct}
-                  className="px-5 py-2 text-sm text-background bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 text-sm text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   下一步
                 </button>
@@ -603,16 +600,17 @@ export default function GenerateArticlePage() {
       {step === 2 && (
         <div className="bg-card rounded-lg border border-border p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-foreground">选择话题（蒸馏结果）</h2>
+            <h2 className="text-sm font-bold text-foreground">选择文章标题</h2>
             <div className="flex items-center gap-2">
               <button onClick={() => setStep(1)} className="text-xs text-muted-foreground hover:text-muted-foreground cursor-pointer">上一步</button>
+              <ModelSelector value={topicProvider} onChange={setTopicProvider} />
               <button
                 onClick={handleGenerateTopics}
                 disabled={generating}
                 className="px-3 py-1.5 text-xs text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1"
               >
                 {generating && <Loader2 size={12} className="animate-spin" />}
-                {generating ? 'AI生成中...' : '生成新话题'}
+                {generating ? 'AI生成中...' : '生成新标题'}
               </button>
             </div>
           </div>
@@ -650,7 +648,7 @@ export default function GenerateArticlePage() {
 
           {topics.length === 0 && !generating ? (
             <div className="text-center py-8">
-              <p className="text-sm text-muted-foreground">暂无话题，请先点击「生成新话题」或到「关键词蒸馏」页蒸馏关键词</p>
+              <p className="text-sm text-muted-foreground">暂无标题，请先点击「生成新标题」或到「关键词蒸馏」页蒸馏关键词</p>
             </div>
           ) : topics.length > 0 ? (
             <>
@@ -690,7 +688,7 @@ export default function GenerateArticlePage() {
                 <button
                   onClick={() => setStep(3)}
                   disabled={selectedTopics.size === 0}
-                  className="px-5 py-2 text-sm text-background bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 text-sm text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   下一步
                 </button>
@@ -700,17 +698,17 @@ export default function GenerateArticlePage() {
         </div>
       )}
 
-      {/* Step 3: 创建生成任务 */}
+      {/* Step 3: 生成文章 */}
       {step === 3 && (
         <div className="bg-card rounded-lg border border-border p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-foreground">创建生成任务</h2>
+            <h2 className="text-sm font-bold text-foreground">生成文章</h2>
             <button onClick={() => setStep(2)} className="text-xs text-muted-foreground hover:text-muted-foreground cursor-pointer">上一步</button>
           </div>
 
           <div className="space-y-3">
             <div className="p-3 bg-muted rounded-lg text-sm text-muted-foreground space-y-1.5">
-              <p>已选择 <span className="font-bold text-foreground">{selectedTopics.size}</span> 个话题</p>
+              <p>已选择 <span className="font-bold text-foreground">{selectedTopics.size}</span> 个标题</p>
               <div className="flex flex-wrap gap-1.5">
                 {topics.filter(t => selectedTopics.has(t.id)).map(t => (
                   <span key={t.id} className="text-xs px-2 py-0.5 rounded bg-card border border-border text-foreground">{t.title}</span>
@@ -719,17 +717,9 @@ export default function GenerateArticlePage() {
             </div>
             {/* 目标引擎选择 */}
             <div>
-              <label className="text-sm font-medium text-foreground block mb-2">目标 AI 引擎优化</label>
+              <label className="text-sm font-medium text-foreground block mb-2">选择希望被推荐的 AI 引擎</label>
               <p className="text-xs text-muted-foreground mb-2">选择后，文章结构和内容策略将自动适配该引擎的引用偏好，提升被引用概率</p>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <button
-                  onClick={() => { setSelectedEngine(''); setSelectedPlatform(''); }}
-                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer text-xs ${
-                    !selectedEngine ? 'border-foreground bg-foreground/5 ring-1 ring-foreground/20 font-medium' : 'border-border hover:border-foreground/30'
-                  }`}
-                >
-                  通用模式
-                </button>
                 {engines.map(e => (
                   <button
                     key={e.engineKey}
@@ -772,9 +762,36 @@ export default function GenerateArticlePage() {
               ) : null;
             })()}
 
-            <div className="flex items-center gap-4">
+            {/* 文章意图选择 */}
+            <div>
+              <label className="text-sm font-medium text-foreground block mb-1">文章目的</label>
+              <p className="text-xs text-muted-foreground mb-2">决定品牌出现频次与首段风格；「教程」以方法论为主，品牌仅文末出现；「转化」品牌全文自然融入</p>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                {([
+                  { value: 'tutorial',    label: '教程/解读', desc: '方法为主，弱品牌' },
+                  { value: 'balanced',    label: '均衡（默认）', desc: '方法与品牌兼顾' },
+                  { value: 'conversion',  label: '品牌转化', desc: '品牌全文融入' },
+                  { value: 'case_study',  label: '案例背书', desc: '案例+品牌强露出' },
+                ] as const).map(opt => (
+                  <button
+                    key={opt.value}
+                    onClick={() => setArticleIntent(opt.value)}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                      articleIntent === opt.value
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30 ring-1 ring-indigo-400/30'
+                        : 'border-border hover:border-foreground/30'
+                    }`}
+                  >
+                    <div className={`text-xs font-medium ${articleIntent === opt.value ? 'text-indigo-600 dark:text-indigo-400' : 'text-foreground'}`}>{opt.label}</div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 flex-wrap">
               <div>
-                <label className="text-sm text-muted-foreground block mb-1">每个话题生成文章数</label>
+                <label className="text-sm text-muted-foreground block mb-1">每个标题生成文章数</label>
                 <select
                   value={articlesPerTopic}
                   onChange={e => setArticlesPerTopic(Number(e.target.value))}
@@ -787,10 +804,14 @@ export default function GenerateArticlePage() {
                   ))}
                 </select>
               </div>
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1">使用模型</label>
+                <ModelSelector value={articleProvider} onChange={setArticleProvider} />
+              </div>
             </div>
             <div className="p-3 bg-muted rounded-lg text-sm text-foreground">
               将生成 <span className="font-bold">{selectedTopics.size * articlesPerTopic}</span> 篇文章
-              {selectedEngine && <span>，针对「{engines.find(e => e.engineKey === selectedEngine)?.engineName}」引擎优化</span>}
+              {selectedEngine && selectedEngine !== '_general' && <span>，针对「{engines.find(e => e.engineKey === selectedEngine)?.engineName}」引擎优化</span>}
               {selectedPlatform && <span>，建议发布到「{selectedPlatform}」</span>}
             </div>
           </div>
@@ -805,6 +826,27 @@ export default function GenerateArticlePage() {
             </div>
           )}
 
+          {recentArticles.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-foreground">已生成的文章（点击进入文章管理页编辑）</p>
+              <div className="space-y-1.5">
+                {recentArticles.map(a => (
+                  <Link
+                    key={a.id}
+                    href={`/content/${a.id}`}
+                    className="flex items-center gap-2 p-2.5 rounded-lg border border-border bg-muted hover:border-foreground/30 hover:bg-muted/80 transition-colors"
+                  >
+                    <span className="text-sm text-foreground truncate flex-1">{a.title}</span>
+                    <ArrowRight size={14} className="text-muted-foreground flex-shrink-0" />
+                  </Link>
+                ))}
+              </div>
+              <Link href="/content" className="text-xs text-indigo-500 hover:text-indigo-600 font-medium">
+                查看全部文章 →
+              </Link>
+            </div>
+          )}
+
           <div className="flex justify-end">
             <button
               onClick={handleGenerateArticles}
@@ -812,7 +854,7 @@ export default function GenerateArticlePage() {
               className="px-6 py-2.5 text-sm text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
             >
               {generatingArticles && <Loader2 size={14} className="animate-spin" />}
-              {generatingArticles ? '生成中...' : '创建任务'}
+              {generatingArticles ? '生成中...' : '生成文章'}
             </button>
           </div>
         </div>

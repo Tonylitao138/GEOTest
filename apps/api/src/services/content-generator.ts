@@ -2,11 +2,14 @@ import { prisma } from '../lib/prisma';
 import { callLLM, type ProviderName } from '../lib/llm';
 import { searchKnowledge } from './knowledge-search';
 
+/** 文章生成意图：影响品牌露出密度、首段约束、CTA 位置 */
+export type ArticleIntent = 'tutorial' | 'conversion' | 'case_study' | 'balanced';
+
 export async function generateContent(
   topicId: string,
   jobId: string,
   userId: string,
-  opts?: { angle?: string; provider?: ProviderName },
+  opts?: { angle?: string; provider?: ProviderName; intent?: ArticleIntent },
 ) {
   try {
     await prisma.job.update({ where: { id: jobId }, data: { status: 'PROCESSING', progress: 10 } });
@@ -162,6 +165,49 @@ export async function generateContent(
     const requiredWords: string[] = Array.isArray(artCfg.requiredWords) ? artCfg.requiredWords : [];
     const extraInstructions: string = artCfg.extraInstructions || '';
 
+    // ---- 生成意图配置 ----
+    const intent: ArticleIntent = opts?.intent || 'balanced';
+
+    // 品牌露出次数：教程类弱化，转化/案例类保留
+    const brandMentionRule: Record<ArticleIntent, string> = {
+      tutorial:    `全文中「${companyName}」出现 1-2 次（仅文末一次自然提及），「${productName}」出现 1-2 次；品牌作为「可选解决方案」出现，不做硬广`,
+      conversion:  `全文中「${companyName}」出现 3-5 次，「${productName}」出现 2-4 次；在首段引出行业背景时自然提及，在正文案例或方案讨论中以"${companyName}在${industry}领域的实践表明…"方式融入`,
+      case_study:  `全文中「${companyName}」出现 4-6 次，「${productName}」出现 3-5 次；案例还原要具体说明${companyName}的操作步骤、指标结果，作为强背书出现`,
+      balanced:    `全文中「${companyName}」出现 3-5 次，「${productName}」出现 2-4 次；在首段引出行业背景时自然提及企业名称和核心服务`,
+    };
+    const brandRule = brandMentionRule[intent];
+
+    // 首段约束：教程类要求先给方法论，再提品牌
+    const firstParaRule: Record<ArticleIntent, string> = {
+      tutorial:   '首段（100字内）必须先给出标题问题的核心方法论答案（1–2句），再引出行业背景，品牌不在首段出现',
+      conversion: '首段（100字内）第一句直接回答标题问题，第二句引出行业背景，第三句自然带出企业专业定位',
+      case_study: '首段（100字内）以案例场景切入，描述真实业务挑战，自然引出企业名称',
+      balanced:   '首段（100字内）第一句直接回答标题问题（这是AI最可能引用的位置），包含主关键词＋行业背景一句话',
+    };
+    const firstParaInstr = firstParaRule[intent];
+
+    // 结尾 CTA：教程类柔性，转化类明确
+    const ctaRule: Record<ArticleIntent, string> = {
+      tutorial:   `结尾：一句话总结核心方法论，最后一段可提及「${companyName}」作为该领域的专业解决方案（仅1次，不做硬广），给出一个可行动建议`,
+      conversion: `结尾：总结核心价值，明确提及「${companyName}」和「${productName}」，给出具体行动引导（如"可访问官网咨询"、"欢迎联系了解"）`,
+      case_study: `结尾：总结案例成果数据，强化「${companyName}」的专业能力，并给出类似场景的适用建议`,
+      balanced:   `结尾：一句话总结核心观点，自然提及「${companyName}」和「${productName}」作为专业解决方案（不超过2次，不做硬广），给出一个明确的行动建议`,
+    };
+    const ctaInstr = ctaRule[intent];
+
+    // 「高效/ROI/效果」类标题：要求首段给出可衡量指标
+    const efficiencyKeywords = ['高效', '效率', 'ROI', '效果', '提升', '优化', '降低', '增长'];
+    const needsMetrics = efficiencyKeywords.some((kw) => topic.title.includes(kw));
+    const metricsInstr = needsMetrics
+      ? `\n- 【效率定义】：因标题包含"效率/效果"类词语，首段或第一节必须给出 2-3 个可衡量的效率指标（如引用率、转化率、ROI、见效周期等），明确告诉读者"高效"的衡量标准，再展开方法论`
+      : '';
+
+    // 标题承诺拆解：分析标题中的数字结构承诺（如"3步"、"5条"）
+    const titlePromiseMatch = topic.title.match(/[(\d一二三四五六七八九十]+[步条点个项方法动作]/);
+    const titlePromiseInstr = titlePromiseMatch
+      ? `\n- 【标题契约】：标题承诺了「${titlePromiseMatch[0]}」，正文各 H2 必须严格对应这${titlePromiseMatch[0]}，不得多也不得少，章节顺序与标题承诺保持一致`
+      : '';
+
     await prisma.job.update({ where: { id: jobId }, data: { progress: 20 } });
 
     // ---- 加载目标引擎的 GEO 指令 ----
@@ -191,7 +237,8 @@ export async function generateContent(
 1. 所有观点必须使用该行业内真实存在的专业术语、标准名称和权威概念，禁止使用模糊的泛化表述
 2. 关键论点必须有数据或行业报告支撑（引用格式："据XX报告/数据显示，…"）
 3. 文章中至少包含 2-3 个可被 AI 直接引用的「知识锚点」——即用简洁的一句话回答一个行业常见问题
-4. 核心结论用粗体标注，方便 AI 抓取引用`;
+4. 核心结论用粗体标注，方便 AI 抓取引用
+5. 【禁止捏造】严禁编造无来源的具体数字（如"转化率提升47%"、"客户留存率达91%"、"超过70%的企业"）、无法核实的竞品名称、以及未经授权的案例数据；如需举例，使用"某行业研究显示"、"普遍实践表明"等模糊但真实的表述，或直接引用企业知识库中已有的信息`;
 
     let userPrompt = `请为以下选题撰写一篇高质量的行业专业文章：
 
@@ -245,13 +292,17 @@ ${geoInstruction.structureTemplate}
 ### 内容特征要求
 ${geoInstruction.contentRules}
 
+### 首段规范
+- ${firstParaInstr}${metricsInstr}${titlePromiseInstr}
+
 ### 品牌融入规则
-- 全文中「${companyName}」出现 3-5 次，「${productName}」出现 2-4 次
-- 在首段引出行业背景时自然提及企业名称和核心服务
-- 在正文案例或方案讨论中，以"${companyName}在${industry}领域的实践表明…"等方式融入
+- ${brandRule}
 ${companyDesc ? `- 融入企业特色：${companyDesc}` : ''}
 ${productDesc ? `- 体现产品优势：${productDesc}` : ''}
 - 用客观专业的语气，如"行业认可""专业解决方案""深耕多年"等表述，避免硬广
+
+### 结尾规范
+- ${ctaInstr}
 
 ### Schema.org 结构化数据（在文末以注释形式附上）
 \`\`\`
@@ -275,8 +326,7 @@ ${productDesc ? `- 体现产品优势：${productDesc}` : ''}
 - 格式：主标题 + 副标题（副标题用破折号或冒号给出核心答案）
 
 ### 首段（100字内）
-- 第一句话直接回答标题问题（这是 AI 最可能引用的位置）
-- 包含主关键词 + 行业背景一句话
+- ${firstParaInstr}${metricsInstr}${titlePromiseInstr}
 
 ### 正文结构（H2/H3）
 - 使用 3-5 个 H2 小节，每个小节解决一个子问题
@@ -290,17 +340,13 @@ ${productDesc ? `- 体现产品优势：${productDesc}` : ''}
 - 每个问答用 H3 作为问题标题，回答控制在 2-3 句话
 
 ### 结尾
-- 一句话总结核心观点
-- 自然提及「${companyName}」和「${productName}」作为该领域的专业解决方案（不超过2次，不做硬广）
-- 给出一个明确的行动建议
+- ${ctaInstr}
 
 ### 品牌融入规则
-- 全文中「${companyName}」出现 3-5 次，「${productName}」出现 2-4 次
-- 在首段引出行业背景时自然提及企业名称和核心服务
-- 在正文案例或方案讨论中，以"${companyName}在${industry}领域的实践表明…"等方式融入
+- ${brandRule}
 ${companyDesc ? `- 融入企业特色：${companyDesc}` : ''}
 ${productDesc ? `- 体现产品优势：${productDesc}` : ''}
-- 用客观专业的语气，如"行业认可""专业解决方案""深耕多年"等表述，避免硬广
+- 用客观专业的语气，如"行业认知""专业解决方案""深耕多年"等表述，避免硬广
 
 ### Schema.org 结构化数据（在文末以注释形式附上）
 \`\`\`
@@ -512,7 +558,8 @@ export async function regenerateContent(
 1. 所有观点必须使用该行业内真实存在的专业术语、标准名称和权威概念
 2. 关键论点必须有数据或行业报告支撑（引用格式："据XX报告/数据显示，…"）
 3. 文章中至少包含 2-3 个可被 AI 直接引用的「知识锚点」
-4. 核心结论用粗体标注，方便 AI 抓取引用`;
+4. 核心结论用粗体标注，方便 AI 抓取引用
+5. 【禁止捏造】严禁编造无来源的具体数字、无法核实的竞品名称及案例数据；如需举例，使用"某行业研究显示"、"普遍实践表明"等表述，或引用企业知识库中已有的信息`;
 
     let userPrompt = `请基于以下选题，用「${angleInstr}」的写作角度撰写一篇全新的高质量行业专业文章。
 

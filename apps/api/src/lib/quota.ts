@@ -2,8 +2,10 @@ import type { PlanType, UsageType } from '@prisma/client';
 import { prisma } from './prisma';
 import { PLANS } from '@geo/shared';
 
+const LIFETIME_PLANS: PlanType[] = ['REFERRAL', 'SPECIAL'];
+
 function getCurrentPeriodKey(planType: PlanType): string {
-  if (planType === 'REFERRAL' || planType === 'SPECIAL') return 'lifetime';
+  if (LIFETIME_PLANS.includes(planType)) return 'lifetime';
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
@@ -19,10 +21,23 @@ async function getSpecialQuotaLimit(userId: string, usageType: UsageType): Promi
   }
 }
 
+// PRO 套餐每月可分析 10 次 URL/文本，ULTIMATE 不限（路由层跳过 quota 检查）
+const GEO_ANALYZE_LIMITS: Partial<Record<PlanType, number>> = {
+  PRO: 10,
+};
+
 async function getQuotaLimit(userId: string, planType: PlanType, usageType: UsageType): Promise<number> {
   if (planType === 'SPECIAL') return getSpecialQuotaLimit(userId, usageType);
+
+  if (usageType === 'GEO_ANALYZE') {
+    return GEO_ANALYZE_LIMITS[planType] ?? 0;
+  }
+
   const plan = PLANS[planType as Exclude<PlanType, 'SPECIAL'>];
   if (!plan) return 0;
+  // 免费版仅允许蒸馏，不允许文章生成和发布
+  if (planType === 'FREE' && usageType === 'ARTICLE_GENERATE') return plan.quota.articlesPerMonth;
+  if (planType === 'FREE' && usageType === 'PUBLISH') return plan.quota.publishesPerMonth;
   switch (usageType) {
     case 'ARTICLE_GENERATE': return plan.quota.articlesPerMonth;
     case 'KEYWORD_DISTILL': return plan.quota.distillsPerMonth;
@@ -32,7 +47,7 @@ async function getQuotaLimit(userId: string, planType: PlanType, usageType: Usag
 }
 
 async function getBoosterExtra(userId: string, planType: PlanType, usageType: UsageType): Promise<number> {
-  if (planType === 'FREE' || planType === 'REFERRAL' || planType === 'SPECIAL') return 0;
+  if (planType === 'FREE' || planType === 'REFERRAL' || planType === 'SPECIAL' || LIFETIME_PLANS.includes(planType)) return 0;
   const periodKey = getCurrentPeriodKey(planType);
   const purchases = await prisma.boosterPurchase.findMany({
     where: { userId, periodKey },
@@ -57,7 +72,15 @@ export async function getUsageCount(userId: string, planType: PlanType, usageTyp
   return records._sum.count ?? 0;
 }
 
+const UNLIMITED = 999999;
+
 export async function checkQuota(userId: string, planType: PlanType, usageType: UsageType, requestCount = 1): Promise<{ allowed: boolean; used: number; limit: number; remaining: number }> {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (u?.role === 'SUPER_ADMIN') {
+    const used = await getUsageCount(userId, planType, usageType);
+    return { allowed: true, used, limit: UNLIMITED, remaining: UNLIMITED - used };
+  }
+
   const baseLimit = await getQuotaLimit(userId, planType, usageType);
 
   if (baseLimit === 0) {
@@ -81,6 +104,27 @@ export async function recordUsage(userId: string, planType: PlanType, usageType:
 }
 
 export async function getUsageSummary(userId: string, planType: PlanType) {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (u?.role === 'SUPER_ADMIN') {
+    const [articles, distills, publishes] = await Promise.all([
+      getUsageCount(userId, planType, 'ARTICLE_GENERATE'),
+      getUsageCount(userId, planType, 'KEYWORD_DISTILL'),
+      getUsageCount(userId, planType, 'PUBLISH'),
+    ]);
+    return {
+      planType,
+      planName: '超级管理员',
+      isLifetime: true,
+      articles: { used: articles, limit: UNLIMITED },
+      distills: { used: distills, limit: UNLIMITED },
+      publishes: { used: publishes, limit: UNLIMITED },
+      booster: { articles: 0, distills: 0, publishes: 0 },
+      storageMB: UNLIMITED,
+      maxSubAccounts: UNLIMITED,
+      citationMonitor: true,
+    };
+  }
+
   if (planType === 'SPECIAL') {
     const config = await prisma.specialAccountConfig.findUnique({ where: { userId } });
     const [articles, distills, publishes] = await Promise.all([
@@ -103,7 +147,20 @@ export async function getUsageSummary(userId: string, planType: PlanType) {
   }
 
   const plan = PLANS[planType as Exclude<PlanType, 'SPECIAL'>];
-  if (!plan) return null;
+  if (!plan) {
+    return {
+      planType,
+      planName: planType,
+      isLifetime: false,
+      articles: { used: 0, limit: 0 },
+      distills: { used: 0, limit: 0 },
+      publishes: { used: 0, limit: 0 },
+      booster: { articles: 0, distills: 0, publishes: 0 },
+      storageMB: 0,
+      maxSubAccounts: 0,
+      citationMonitor: false,
+    };
+  }
 
   const [articles, distills, publishes, boostArticles, boostDistills, boostPublishes] = await Promise.all([
     getUsageCount(userId, planType, 'ARTICLE_GENERATE'),

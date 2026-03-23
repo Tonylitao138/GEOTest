@@ -5,7 +5,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { createAccessToken, createRefreshToken, verifyRefreshToken } from '../lib/jwt';
 import { requireAuth } from '../middleware/auth';
-import { sendSmsCode } from '../lib/sms';
+import { sendSmsCode, checkSmsCode } from '../lib/sms';
 import { checkSendAllowed, recordSendSuccess, checkVerifyAllowed, recordVerifyFailure, clearVerifyAttempts } from '../lib/sms-guard';
 import { generateCaptchaToken, consumeCaptchaToken } from '../lib/captcha';
 import { AUTH } from '@geo/shared';
@@ -86,12 +86,27 @@ authRoutes.post('/send-code', zValidator('json', sendCodeSchema), async (c) => {
     }, 429);
   }
 
-  // 5. 生成验证码（开发环境固定 888888）
-  const code = process.env.NODE_ENV === 'development'
-    ? '888888'
-    : String(Math.floor(100000 + Math.random() * 900000));
+  // 5. 发送短信（阿里云号码认证服务生成并返回验证码；未配置时返回固定 888888）
+  let code: string;
+  try {
+    code = await sendSmsCode(phone);
+  } catch (err: any) {
+    const detail = err?.message || String(err);
+    console.error(`[SMS] 发送失败: ${detail}`);
+    const isProd = process.env.NODE_ENV === 'production';
+    return c.json(
+      {
+        success: false,
+        error: {
+          code: '5002',
+          message: isProd ? '验证码发送失败，请稍后重试' : `验证码发送失败：${detail}`,
+        },
+      },
+      500,
+    );
+  }
 
-  // 6. 存入数据库
+  // 6. 存入数据库（用阿里云返回的验证码）
   await prisma.verificationCode.create({
     data: {
       phone,
@@ -101,15 +116,7 @@ authRoutes.post('/send-code', zValidator('json', sendCodeSchema), async (c) => {
     },
   });
 
-  // 7. 发送短信
-  try {
-    await sendSmsCode(phone, code);
-  } catch (err: any) {
-    console.error(`[SMS] 发送失败: ${err.message}`);
-    return c.json({ success: false, error: { code: '5002', message: '验证码发送失败，请稍后重试' } }, 500);
-  }
-
-  // 8. 记录发送成功，更新限流计数
+  // 7. 记录发送成功，更新限流计数
   await recordSendSuccess(ip, phone);
 
   return c.json({ success: true, data: { message: '验证码已发送' } });
@@ -129,11 +136,10 @@ authRoutes.post('/verify', zValidator('json', verifyCodeSchema), async (c) => {
     }, 429);
   }
 
-  // 2. 查找验证码
+  // 2. 查找本地验证码记录（用于开发环境本地比对；生产环境由阿里云核验）
   const verification = await prisma.verificationCode.findFirst({
     where: {
       phone,
-      code,
       type: type.toUpperCase() as 'REGISTER' | 'LOGIN',
       usedAt: null,
       expiresAt: { gt: new Date() },
@@ -142,7 +148,6 @@ authRoutes.post('/verify', zValidator('json', verifyCodeSchema), async (c) => {
   });
 
   if (!verification) {
-    // 记录失败次数
     const attempts = await recordVerifyFailure(phone);
     const attemptsLeft = Math.max(0, 5 - attempts);
     return c.json({
@@ -156,13 +161,29 @@ authRoutes.post('/verify', zValidator('json', verifyCodeSchema), async (c) => {
     }, 401);
   }
 
-  // 3. 标记已使用
+  // 3. 核验验证码（生产：调阿里云 CheckSmsVerifyCode；开发：本地比对）
+  const passed = await checkSmsCode(phone, code, verification.code);
+  if (!passed) {
+    const attempts = await recordVerifyFailure(phone);
+    const attemptsLeft = Math.max(0, 5 - attempts);
+    return c.json({
+      success: false,
+      error: {
+        code: '2001',
+        message: attemptsLeft > 0
+          ? `验证码错误，还剩 ${attemptsLeft} 次机会`
+          : '验证码错误次数过多，账户已锁定',
+      },
+    }, 401);
+  }
+
+  // 4. 标记已使用
   await prisma.verificationCode.update({
     where: { id: verification.id },
     data: { usedAt: new Date() },
   });
 
-  // 4. 清除暴力破解计数
+  // 5. 清除暴力破解计数
   await clearVerifyAttempts(phone);
 
   let user;
@@ -302,8 +323,8 @@ authRoutes.post('/password-login', zValidator('json', passwordLoginSchema), asyn
     return c.json({ success: false, error: { code: '1002', message: '账号或密码错误' } }, 401);
   }
 
-  if (user.role !== 'SUPER_ADMIN' && user.planType !== 'SPECIAL') {
-    return c.json({ success: false, error: { code: '4003', message: '该账号不支持密码登录' } }, 403);
+  if (!user.passwordHash) {
+    return c.json({ success: false, error: { code: '4003', message: '该账号不支持密码登录，请使用验证码登录' } }, 403);
   }
 
   if (user.status === 'DISABLED') {
@@ -312,10 +333,6 @@ authRoutes.post('/password-login', zValidator('json', passwordLoginSchema), asyn
 
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     return c.json({ success: false, error: { code: '2004', message: '账户已锁定，请稍后再试' } }, 403);
-  }
-
-  if (!user.passwordHash) {
-    return c.json({ success: false, error: { code: '2007', message: '账号未设置密码' } }, 401);
   }
 
   const inputHash = hashPassword(password);

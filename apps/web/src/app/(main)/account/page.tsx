@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Crown,
@@ -69,46 +70,51 @@ interface BoosterPack {
 const PLAN_COLORS: Record<string, string> = {
   FREE: 'from-gray-400 to-gray-500',
   REFERRAL: 'from-muted to-muted/500',
-  YEARLY_STARTER: 'from-amber-400 to-orange-500',
-  YEARLY_PRO: 'from-emerald-400 to-teal-500',
-  YEARLY_ULTIMATE: 'from-rose-500 to-pink-600',
+  BASIC: 'from-amber-400 to-orange-500',
+  PRO: 'from-emerald-400 to-teal-500',
+  ULTIMATE: 'from-rose-500 to-pink-600',
   SPECIAL: 'from-muted/500 to-foreground/80',
 };
 
 const PLAN_CARD_STYLES: Record<string, { border: string; badge: string; btn: string }> = {
-  YEARLY_STARTER: { border: 'border-amber-200 hover:border-amber-300', badge: 'bg-muted text-amber-600', btn: 'bg-muted0 hover:bg-amber-600' },
-  YEARLY_PRO: { border: 'border-emerald-200 hover:border-emerald-300', badge: 'bg-emerald-50 text-emerald-600', btn: 'bg-emerald-500 hover:bg-emerald-600' },
-  YEARLY_ULTIMATE: { border: 'border-rose-200 hover:border-rose-300', badge: 'bg-destructive/10 text-destructive', btn: 'bg-destructive/100 hover:bg-rose-600' },
+  BASIC: { border: 'border-amber-200 hover:border-amber-300', badge: 'bg-amber-50 text-amber-600', btn: 'bg-amber-500 hover:bg-amber-600' },
+  PRO: { border: 'border-emerald-200 hover:border-emerald-300', badge: 'bg-emerald-50 text-emerald-600', btn: 'bg-emerald-500 hover:bg-emerald-600' },
+  ULTIMATE: { border: 'border-rose-200 hover:border-rose-300', badge: 'bg-rose-50 text-rose-600', btn: 'bg-rose-500 hover:bg-rose-600' },
 };
 
 const UPGRADE_MODAL_PLANS = [
-  {
-    type: 'YEARLY_STARTER',
-    name: '基础版',
-    tag: '入门首选',
-    desc: '轻松开启 GEO 之路',
-    priceText: '¥99/月',
-    features: ['每月生成文章 10 篇', '关键词蒸馏 5 个', '平台账号 5 个', '每月发布 10 篇', '存储空间 20MB'],
-  },
-  {
-    type: 'YEARLY_PRO',
-    name: 'Plus',
-    tag: '最受欢迎',
-    desc: '个人创作者与小团队首选',
-    priceText: '¥199/月',
-    features: ['每月生成文章 100 篇', '关键词蒸馏 50 个', '平台账号不限', '每月发布 100 篇', '存储空间 50MB'],
-  },
-  {
-    type: 'YEARLY_ULTIMATE',
-    name: 'Pro',
-    tag: '运营必备',
-    desc: '专业内容团队标配方案',
-    priceText: '¥299/月',
-    features: ['每月生成文章 300 篇', '关键词蒸馏 200 个', '平台账号不限', '每月发布 300 篇', '存储空间 100MB'],
-  },
-] as const;
+  { type: 'BASIC',   name: '基础版', tag: '小微企业首选', monthlyPrice: 39900,  yearlyPrice: 35880  },
+  { type: 'PRO',     name: '专业版', tag: '成长型企业',   monthlyPrice: 99900,  yearlyPrice: 95880  },
+  { type: 'ULTIMATE',name: '旗舰版', tag: '大客户/代理商',monthlyPrice: 299900, yearlyPrice: 249900 },
+];
+
+// 对比表格行定义：label 显示名，values 按 FREE/BASIC/PRO/ULTIMATE 顺序
+// true=✓绿色  false=—灰色  string=具体文字
+const COMPARE_ROWS: { group?: string; label: string; values: [string | boolean, string | boolean, string | boolean, string | boolean] }[] = [
+  { group: '配额', label: '文章生成',     values: ['2 篇/月',  '20 篇/月',   '60 篇/月',    '300 篇/月'] },
+  {               label: '关键词蒸馏',   values: ['1 次/月',  '10 次/月',   '30 次/月',    '150 次/月'] },
+  {               label: '内容发布',     values: ['2 次/月',  '60 次/月',   '180 次/月',   '900 次/月'] },
+  {               label: '批量生成上限', values: [false,      '5 篇/批',    '20 篇/批',    '不限'] },
+  {               label: '存储空间',     values: ['100 MB',   '500 MB',     '2 GB',        '10 GB'] },
+  {               label: '操作员席位',   values: [false,      '1 个',       '3 个',        '10 个'] },
+  { group: '发布与流程', label: '一键流水线', values: [false, true, true, true] },
+  { group: '引用监测', label: '引用监测频率',     values: [false,       '每日 1 次',  '每 6 小时',   '72h 自动'] },
+  {                   label: '强/中/弱分级',      values: [false,       true,         true,          true] },
+  {                   label: '高级引用分析',       values: [false,       false,        true,          true] },
+  {                   label: '效果归因时间轴',     values: [false,       false,        true,          true] },
+  {                   label: '72h 提醒监测',       values: [false,       false,        true,          true] },
+  {                   label: '72h 自动监测',       values: [false,       false,        false,         true] },
+  {                   label: '收录+引用一体化看板', values: [false,      false,        true,          true] },
+  { group: 'GEO 评分', label: 'GEO 评分（总分+等级）', values: [false, true,  true,          true] },
+  {                    label: '扣分明细',              values: [false, false, true,          true] },
+  {                    label: 'URL/文本 GEO 诊断',     values: [false, false, '10 次/月',    '不限'] },
+  { group: '高级功能', label: '内容质检',   values: [true,  true,  true,  true] },
+  {                   label: 'API 接入',   values: [false, false, false, '1 万次/月'] },
+  {                   label: '白标定制',   values: [false, false, false, true] },
+];
 
 export default function AccountPage() {
+  const searchParams = useSearchParams();
   const [subData, setSubData] = useState<SubscriptionData | null>(null);
   const [boosters, setBoosters] = useState<BoosterPack[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -119,8 +125,18 @@ export default function AccountPage() {
   const [upgradingType, setUpgradingType] = useState<string | null>(null);
   const [paymentPolling, setPaymentPolling] = useState<string | null>(null);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const [paidPlanName, setPaidPlanName] = useState('');
+
+  const [upgradeBillingCycle, setUpgradeBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
+  const [referralUrl, setReferralUrl] = useState('');
 
   const user = getUser();
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && user?.id) {
+      setReferralUrl(`${window.location.origin}/register?ref=${user.id.slice(0, 8)}`);
+    }
+  }, [user?.id]);
   const isOwner = user?.role === 'OWNER';
   const isPaid = subData?.plan?.type && !['FREE', 'REFERRAL'].includes(subData.plan.type);
   const isSpecial = subData?.plan?.type === 'SPECIAL';
@@ -147,6 +163,20 @@ export default function AccountPage() {
     fetchData();
   }, [fetchData]);
 
+  // 从首页 pricing 点击跳转过来时，自动打开升级弹窗并预选套餐
+  useEffect(() => {
+    if (searchParams.get('upgrade') === '1' && !isLoading) {
+      const pendingPlan = sessionStorage.getItem('pendingPlan');
+      const pendingCycle = sessionStorage.getItem('pendingBillingCycle') as 'monthly' | 'yearly' | null;
+      if (pendingCycle) setUpgradeBillingCycle(pendingCycle);
+      setShowUpgrade(true);
+      sessionStorage.removeItem('pendingPlan');
+      sessionStorage.removeItem('pendingBillingCycle');
+      // 如果有 pendingPlan 且与当前套餐不同，直接高亮对应套餐（已在弹窗里通过 isCurrent 判断）
+      void pendingPlan;
+    }
+  }, [searchParams, isLoading]);
+
   const handleCopyReferral = () => {
     const code = user?.id?.slice(0, 8) || '';
     navigator.clipboard.writeText(`${window.location.origin}/register?ref=${code}`);
@@ -172,16 +202,17 @@ export default function AccountPage() {
     }
   };
 
-  const handleUpgrade = async (planType: string) => {
+  const handleUpgrade = async (planType: string, planName: string) => {
     setUpgradingType(planType);
     try {
       const result = await apiFetch<{ outTradeNo: string; payUrl: string }>('/payment/create-upgrade', {
         method: 'POST',
-        body: { planType },
+        body: { planType, billingCycle: upgradeBillingCycle },
       });
       if (result.payUrl) {
         window.open(result.payUrl, '_blank');
         setShowUpgrade(false);
+        setPaidPlanName(planName);
         startPolling(result.outTradeNo);
       }
     } catch (err: any) {
@@ -313,9 +344,19 @@ export default function AccountPage() {
         </div>
       )}
       {paymentSuccess && (
-        <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-4 flex items-center gap-3">
-          <Check size={18} className="text-emerald-500" />
-          <p className="text-sm font-medium text-emerald-600">支付成功！套餐已更新</p>
+        <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center flex-shrink-0">
+              <Check size={16} className="text-emerald-500" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-emerald-600">支付成功！{paidPlanName ? `${paidPlanName}已激活` : '套餐已更新'}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">可随时在此页升级或降级套餐，变更下一计费周期生效</p>
+            </div>
+          </div>
+          <button onClick={() => setPaymentSuccess(false)} className="text-muted-foreground hover:text-foreground cursor-pointer flex-shrink-0" style={{ background: 'none', border: 'none', padding: 0 }}>
+            <X size={14} />
+          </button>
         </div>
       )}
 
@@ -329,13 +370,16 @@ export default function AccountPage() {
             </div>
             {subscription ? (
               <div className="text-sm opacity-80">
-                <p>有效期至：{new Date(subscription.currentPeriodEnd).toLocaleDateString('zh-CN')}</p>
+                <p>
+                  有效期至：{new Date(subscription.currentPeriodEnd).toISOString().slice(0, 10)}
+                  {(subscription as any).billingCycle === 'monthly' ? '（月付）' : '（年付）'}
+                </p>
                 {subscription.cancelledAt && <p className="mt-1">已取消自动续费</p>}
               </div>
             ) : plan?.type === 'REFERRAL' ? (
               <p className="text-sm opacity-80">一次性额度，用完即止</p>
             ) : plan?.type === 'FREE' ? (
-              <p className="text-sm opacity-80">功能未开放，升级后可使用全部功能</p>
+              <p className="text-sm opacity-80">免费体验，每月 5 篇文章配额，升级后解锁全部功能</p>
             ) : null}
           </div>
           <div className="text-right">
@@ -527,7 +571,7 @@ export default function AccountPage() {
             </div>
             <div className="flex items-center gap-2">
               <div className="flex-1 bg-muted border border-border rounded-lg px-3 py-2 text-xs text-muted-foreground truncate">
-                {typeof window !== 'undefined' ? `${window.location.origin}/register?ref=${user?.id?.slice(0, 8) || ''}` : ''}
+                {referralUrl}
               </div>
               <button
                 onClick={handleCopyReferral}
@@ -544,7 +588,7 @@ export default function AccountPage() {
       {/* 升级套餐弹窗 */}
       {showUpgrade && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm">
-          <div className="bg-card rounded-lg p-6 w-[720px] max-h-[80vh] overflow-y-auto shadow-2xl relative">
+          <div className="bg-card rounded-lg p-6 w-[900px] max-h-[90vh] overflow-y-auto shadow-2xl relative">
             <button
               onClick={() => setShowUpgrade(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-muted/80 flex items-center justify-center hover:bg-muted/50 transition-colors cursor-pointer"
@@ -552,52 +596,134 @@ export default function AccountPage() {
               <X size={16} className="text-muted-foreground" />
             </button>
             <h2 className="text-lg font-bold text-foreground mb-1">选择套餐</h2>
-            <p className="text-sm text-muted-foreground mb-6">选择适合你的套餐，升级后立即生效</p>
+            <p className="text-sm text-muted-foreground mb-4">选择适合你的套餐，升级后立即生效</p>
 
-            <div className="grid grid-cols-3 gap-4">
-              {UPGRADE_MODAL_PLANS.map((p) => {
-                const style = PLAN_CARD_STYLES[p.type] || PLAN_CARD_STYLES.YEARLY_STARTER;
-                const isCurrent = p.type === plan?.type;
-                return (
-                  <div
-                    key={p.type}
-                    className={`relative border-2 rounded-lg p-5 transition-all ${isCurrent ? 'border-border bg-muted/30' : style.border}`}
-                  >
-                    {isCurrent && (
-                      <span className="absolute -top-2.5 left-4 px-2.5 py-0.5 text-xs font-medium text-background bg-foreground text-background rounded-full">当前套餐</span>
-                    )}
-                    <div className="mb-4">
-                      <span className={`inline-flex self-start px-2 py-0.5 rounded-full text-[10px] font-medium mb-3 ${style.badge}`}>
-                        {p.tag}
-                      </span>
-                      <h3 className="text-sm font-bold text-foreground mb-1">{p.name}</h3>
-                      <p className="text-xs text-muted-foreground mb-3">{p.desc}</p>
-                      <span className="text-2xl font-bold text-foreground">{p.priceText}</span>
-                    </div>
-                    <div className="space-y-2 text-xs mb-5">
-                      {p.features.map((f) => (
-                        <div key={f} className="flex items-center gap-2 text-muted-foreground">
-                          <span className="text-foreground/80">✓</span>
-                          <span>{f}</span>
-                        </div>
-                      ))}
-                    </div>
-                    {isCurrent ? (
-                      <div className="text-center text-xs text-foreground font-medium py-2">当前方案</div>
-                    ) : (
-                      <button
-                        onClick={() => handleUpgrade(p.type)}
-                        disabled={upgradingType === p.type}
-                        className={`w-full py-2 text-sm text-background rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${style.btn}`}
-                      >
-                        {upgradingType === p.type ? <Loader2 size={14} className="animate-spin inline mr-1" /> : null}
-                        {isPaid ? '变更到此套餐' : '立即开通'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+            {/* 月付/年付切换 */}
+            <div className="flex items-center mb-6">
+              <div className="flex items-center p-1 rounded-xl bg-muted border border-border">
+                <button
+                  onClick={() => setUpgradeBillingCycle('monthly')}
+                  className={`px-5 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${upgradeBillingCycle === 'monthly' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  月付
+                </button>
+                <button
+                  onClick={() => setUpgradeBillingCycle('yearly')}
+                  className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${upgradeBillingCycle === 'yearly' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  年付
+                  <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold" style={{ background: '#1a7a5e', color: '#d4f5eb' }}>省 25%</span>
+                </button>
+              </div>
+              <p className="ml-4 text-xs text-muted-foreground">年付按年结算，随时可申请降级</p>
             </div>
+
+            {/* 套餐表头 + 对比表格 */}
+            <div className="border border-border rounded-xl overflow-hidden">
+              {/* 表头：套餐名/价格/按钮（FREE 列 + 3 个付费套餐） */}
+              <div className="grid grid-cols-[150px_1fr_1fr_1fr_1fr] bg-muted/40">
+                <div className="p-4 border-r border-border" />
+
+                {/* 免费试用列 */}
+                <div className={`p-4 border-r border-border ${plan?.type === 'FREE' ? 'bg-muted/60' : ''}`}>
+                  <div className="mb-3">
+                    <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium mb-2 bg-muted text-muted-foreground">永久免费</span>
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-foreground font-black text-xl">¥0</span>
+                      <span className="text-muted-foreground text-xs">/月</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">注册即获得</p>
+                  </div>
+                  {plan?.type === 'FREE' ? (
+                    <div className="text-center text-[11px] text-muted-foreground font-medium py-1.5 border border-border rounded-lg">当前计划</div>
+                  ) : (
+                    <div className="text-center text-[11px] text-muted-foreground/40 py-1.5">—</div>
+                  )}
+                </div>
+
+                {UPGRADE_MODAL_PLANS.map((p) => {
+                  const style = PLAN_CARD_STYLES[p.type] || PLAN_CARD_STYLES.BASIC;
+                  const isCurrent = p.type === plan?.type;
+                  const displayPrice = upgradeBillingCycle === 'yearly'
+                    ? `¥${(p.yearlyPrice / 100).toFixed(0)}`
+                    : `¥${(p.monthlyPrice / 100).toFixed(0)}`;
+                  const subPrice = upgradeBillingCycle === 'yearly'
+                    ? `年付 ¥${((p.yearlyPrice * 12) / 100).toFixed(0)}`
+                    : '按月计费';
+                  return (
+                    <div key={p.type} className={`p-4 border-r border-border last:border-r-0 ${isCurrent ? 'bg-muted/60' : ''}`}>
+                      <div className="mb-3">
+                        <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium mb-2 ${style.badge}`}>{p.tag}</span>
+                        <div className="flex items-baseline gap-1">
+                          <span className="text-foreground font-black text-xl">{displayPrice}</span>
+                          <span className="text-muted-foreground text-xs">/月</span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">{subPrice}</p>
+                      </div>
+                      {isCurrent ? (
+                        <div className="text-center text-[11px] text-muted-foreground font-medium py-1.5 border border-border rounded-lg">当前计划</div>
+                      ) : (
+                        <button
+                          onClick={() => handleUpgrade(p.type, p.name)}
+                          disabled={upgradingType === p.type}
+                          className={`w-full py-1.5 text-xs text-white rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${style.btn}`}
+                        >
+                          {upgradingType === p.type ? <Loader2 size={12} className="animate-spin inline mr-1" /> : null}
+                          {isPaid
+                            ? (UPGRADE_MODAL_PLANS.findIndex(x => x.type === plan?.type) < UPGRADE_MODAL_PLANS.findIndex(x => x.type === p.type) ? '升级' : '降级')
+                            : '立即开通'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 对比行：values 顺序为 FREE / BASIC / PRO / ULTIMATE */}
+              {COMPARE_ROWS.map((row, idx) => (
+                <div key={`${row.label}-${idx}`}>
+                  {/* 分组标题 */}
+                  {row.group && (
+                    <div className="grid grid-cols-[150px_1fr_1fr_1fr_1fr] border-t border-border bg-muted/25">
+                      <div className="col-span-5 px-4 py-1">
+                        <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{row.group}</span>
+                      </div>
+                    </div>
+                  )}
+                  {/* 功能行 */}
+                  <div className={`grid grid-cols-[150px_1fr_1fr_1fr_1fr] border-t border-border ${idx % 2 === 0 ? '' : 'bg-muted/10'}`}>
+                    <div className="px-4 py-2 border-r border-border text-xs text-foreground">{row.label}</div>
+                    {/* FREE 列（index 0） */}
+                    {(() => {
+                      const val = row.values[0];
+                      const isCurrent = plan?.type === 'FREE';
+                      return (
+                        <div className={`px-4 py-2 border-r border-border text-center ${isCurrent ? 'bg-muted/30' : ''}`}>
+                          {val === true  && <span className="text-emerald-500 font-bold">✓</span>}
+                          {val === false && <span className="text-muted-foreground/30">—</span>}
+                          {typeof val === 'string' && <span className="text-xs text-foreground">{val}</span>}
+                        </div>
+                      );
+                    })()}
+                    {/* BASIC / PRO / ULTIMATE 列（index 1-3） */}
+                    {row.values.slice(1).map((val, vi) => {
+                      const isCurrent = UPGRADE_MODAL_PLANS[vi].type === plan?.type;
+                      return (
+                        <div key={vi} className={`px-4 py-2 border-r border-border last:border-r-0 text-center ${isCurrent ? 'bg-muted/30' : ''}`}>
+                          {val === true  && <span className="text-emerald-500 font-bold">✓</span>}
+                          {val === false && <span className="text-muted-foreground/30">—</span>}
+                          {typeof val === 'string' && <span className="text-xs text-foreground">{val}</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-center text-xs text-muted-foreground mt-4">
+              <a href="/pricing" className="text-foreground underline" target="_blank">查看完整定价页</a>
+            </p>
           </div>
         </div>
       )}

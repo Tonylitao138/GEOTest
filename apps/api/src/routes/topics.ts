@@ -12,7 +12,7 @@ topicRoutes.use('*', requireAuth);
 // GET /topics/engines — 获取可选的目标引擎列表（不含指令详情）
 topicRoutes.get('/engines', async (c) => {
   const engines = await prisma.geoInstruction.findMany({
-    where: { enabled: true },
+    where: { enabled: true, NOT: { engineKey: '_distill_system' } },
     select: { engineKey: true, engineName: true, wordCountRange: true, publishAdvice: true, platformWeights: true },
     orderBy: { engineKey: 'asc' },
   });
@@ -23,12 +23,13 @@ const generateSchema = z.object({
   productId: z.string().uuid(),
   count: z.number().int().min(1).max(30).default(10),
   keywords: z.array(z.string()).optional(),
+  provider: z.enum(['deepseek', 'qwen', 'doubao', 'wenxin', 'kimi', 'zhipu', 'spark', 'hunyuan']).optional(),
 });
 
 // POST /topics/generate
 topicRoutes.post('/generate', requireRole('OWNER', 'OPERATOR'), zValidator('json', generateSchema), async (c) => {
   const user = c.get('user');
-  const { productId, count, keywords } = c.req.valid('json');
+  const { productId, count, keywords, provider } = c.req.valid('json');
 
   const product = await prisma.product.findFirst({
     where: { id: productId, companyId: user.companyId! },
@@ -38,14 +39,14 @@ topicRoutes.post('/generate', requireRole('OWNER', 'OPERATOR'), zValidator('json
   }
 
   const job = await prisma.job.create({
-    data: { type: 'topic_generate', userId: user.userId, input: { productId, count, keywords }, status: 'PENDING' },
+    data: { type: 'topic_generate', userId: user.userId, input: { productId, count, keywords, provider }, status: 'PENDING' },
   });
 
   await enqueueJob({
     taskType: 'topic_generate',
     jobId: job.id,
     userId: user.userId,
-    payload: { productId, count, keywords },
+    payload: { productId, count, keywords, provider },
   });
 
   return c.json({ success: true, data: { jobId: job.id, status: 'processing', message: '正在生成选题，请稍候' } }, 202);

@@ -17,7 +17,7 @@ export interface PaginationMeta {
   total: number;
 }
 
-export type UserRole = 'OWNER' | 'OPERATOR' | 'VIEWER';
+export type UserRole = 'OWNER' | 'OPERATOR';
 export type UserStatus = 'ACTIVE' | 'INVITED' | 'DISABLED';
 
 export interface AuthTokens {
@@ -37,7 +37,7 @@ export type ContentAngle = 'problem_solving' | 'comparison' | 'case_study' | 'da
 export type LLMProvider = 'doubao' | 'deepseek' | 'qwen';
 export type Platform = 'zhihu' | 'sohu' | 'baijiahao' | 'xiaohongshu' | 'wechat';
 
-export type PlanType = 'FREE' | 'REFERRAL' | 'YEARLY_STARTER' | 'YEARLY_PRO' | 'YEARLY_ULTIMATE' | 'SPECIAL';
+export type PlanType = 'FREE' | 'REFERRAL' | 'SPECIAL' | 'BASIC' | 'PRO' | 'ULTIMATE';
 
 export interface PlanQuota {
   articlesPerMonth: number;
@@ -47,16 +47,32 @@ export interface PlanQuota {
   maxSubAccounts: number;
   citationMonitor: boolean;
   advancedCitation: boolean;
+  // 新增字段
+  freeOperatorSeats?: number;
+  batchGenerateMax?: number;
+  aiWriting?: boolean;
+  multiLanguage?: boolean;
+  customTemplates?: boolean;
+  apiAccess?: boolean;
+  prioritySupport?: boolean;
+  customDomain?: boolean;
+  pipeline?: boolean;
+  customLlm?: boolean;
+  whiteLabel?: boolean;
+  seatPriceCents?: number;
 }
 
 export interface PlanConfig {
   type: PlanType;
   name: string;
+  displayNameZh: string;
   priceCentsMonthly: number;
   priceCentsYearly: number;
-  billingCycle: 'none' | 'once' | 'yearly';
+  billingCycle: 'none' | 'once' | 'monthly' | 'yearly';
   quota: PlanQuota;
   isLifetime?: boolean;
+  tag?: string;
+  recommended?: boolean;
 }
 
 export interface BoosterPack {

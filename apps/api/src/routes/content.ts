@@ -11,7 +11,11 @@ export const contentRoutes = new Hono();
 
 contentRoutes.use('*', requireAuth);
 
-const generateSchema = z.object({ topicId: z.string().uuid() });
+const generateSchema = z.object({
+  topicId: z.string().uuid(),
+  provider: z.enum(['deepseek', 'qwen', 'doubao', 'wenxin', 'kimi', 'zhipu', 'spark', 'hunyuan']).optional(),
+  intent: z.enum(['tutorial', 'conversion', 'case_study', 'balanced']).optional(),
+});
 const regenerateSchema = z.object({
   angle: z.enum(['problem_solving', 'comparison', 'case_study', 'data_insight']).optional(),
   provider: z.enum(['deepseek', 'qwen', 'doubao', 'wenxin', 'kimi', 'zhipu', 'spark', 'hunyuan']).optional(),
@@ -20,7 +24,7 @@ const regenerateSchema = z.object({
 // POST /content/generate
 contentRoutes.post('/generate', requireRole('OWNER', 'OPERATOR'), requireQuota('ARTICLE_GENERATE'), zValidator('json', generateSchema), async (c) => {
   const user = c.get('user');
-  const { topicId } = c.req.valid('json');
+  const { topicId, provider, intent } = c.req.valid('json');
 
   const topic = await prisma.topic.findFirst({
     where: { id: topicId },
@@ -34,14 +38,14 @@ contentRoutes.post('/generate', requireRole('OWNER', 'OPERATOR'), requireQuota('
   await recordUsage(ownerId, user.planType, 'ARTICLE_GENERATE');
 
   const job = await prisma.job.create({
-    data: { type: 'content_generate', userId: user.userId, input: { topicId }, status: 'PENDING' },
+    data: { type: 'content_generate', userId: user.userId, input: { topicId, provider, intent }, status: 'PENDING' },
   });
 
   await enqueueJob({
     taskType: 'content_generate',
     jobId: job.id,
     userId: user.userId,
-    payload: { topicId },
+    payload: { topicId, provider, opts: { intent } },
   });
 
   return c.json({ success: true, data: { jobId: job.id, status: 'processing' } }, 202);
@@ -98,7 +102,9 @@ contentRoutes.get('/', async (c) => {
     },
   });
 
-  const filtered = contents.filter((c) => c.topic.product.companyId === user.companyId);
+  const filtered = user.role === 'SUPER_ADMIN'
+    ? contents
+    : contents.filter((c) => c.topic.product.companyId === user.companyId);
 
   return c.json({
     success: true,
@@ -129,7 +135,7 @@ contentRoutes.get('/:id', async (c) => {
     },
   });
 
-  if (!content || content.topic.product.companyId !== user.companyId) {
+  if (!content || (user.role !== 'SUPER_ADMIN' && content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '内容不存在' } }, 404);
   }
 
@@ -147,7 +153,7 @@ contentRoutes.post('/:id/regenerate', requireRole('OWNER', 'OPERATOR'), zValidat
     where: { id },
     include: { topic: { select: { product: { select: { companyId: true } } } } },
   });
-  if (!content || content.topic.product.companyId !== user.companyId) {
+  if (!content || (user.role !== 'SUPER_ADMIN' && content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '内容不存在' } }, 404);
   }
 
@@ -175,7 +181,7 @@ contentRoutes.get('/:id/versions', async (c) => {
     where: { id },
     include: { topic: { select: { product: { select: { companyId: true } } } } },
   });
-  if (!content || content.topic.product.companyId !== user.companyId) {
+  if (!content || (user.role !== 'SUPER_ADMIN' && content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '内容不存在' } }, 404);
   }
 
@@ -197,7 +203,7 @@ contentRoutes.patch('/:id', requireRole('OWNER', 'OPERATOR'), async (c) => {
     where: { id },
     include: { topic: { select: { product: { select: { companyId: true } } } } },
   });
-  if (!content || content.topic.product.companyId !== user.companyId) {
+  if (!content || (user.role !== 'SUPER_ADMIN' && content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '内容不存在' } }, 404);
   }
 
@@ -217,8 +223,20 @@ contentRoutes.delete('/:id', requireRole('OWNER', 'OPERATOR'), async (c) => {
     where: { id },
     include: { topic: { select: { product: { select: { companyId: true } } } } },
   });
-  if (!content || content.topic.product.companyId !== user.companyId) {
+  if (!content || (user.role !== 'SUPER_ADMIN' && content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '内容不存在' } }, 404);
+  }
+
+  const publications = await prisma.publication.findMany({
+    where: { contentId: id },
+    select: { id: true },
+  });
+  const pubIds = publications.map((p) => p.id);
+
+  if (pubIds.length > 0) {
+    await prisma.citation.deleteMany({ where: { publicationId: { in: pubIds } } });
+    await prisma.indexingResult.deleteMany({ where: { publicationId: { in: pubIds } } });
+    await prisma.publication.deleteMany({ where: { contentId: id } });
   }
 
   await prisma.contentVersion.deleteMany({ where: { contentId: id } });

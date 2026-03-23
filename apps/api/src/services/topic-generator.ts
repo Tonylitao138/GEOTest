@@ -1,5 +1,5 @@
 import { prisma } from '../lib/prisma';
-import { callLLM } from '../lib/llm';
+import { callLLM, type ProviderName } from '../lib/llm';
 
 export async function generateTopics(
   productId: string,
@@ -7,6 +7,7 @@ export async function generateTopics(
   jobId: string,
   userId: string,
   userKeywords?: string[],
+  provider?: ProviderName,
 ) {
   try {
     await prisma.job.update({ where: { id: jobId }, data: { status: 'PROCESSING', progress: 10 } });
@@ -50,6 +51,13 @@ export async function generateTopics(
     };
     const focusHint = focusMap[artCfg.contentFocus] || '';
 
+    const wcMap: Record<string, string> = {
+      short: '800~1000',
+      medium: '1200~1500',
+      long: '1800~2500',
+    };
+    const wordCountRange = wcMap[artCfg.wordCount] || wcMap.medium;
+
     const prompt = `你是一个 GEO（生成式引擎优化）内容策划专家，负责为中国市场的品牌客户策划选题。
 
 目标：为以下品牌生成 ${count} 个高质量选题，这些选题应当容易被中国 AI 搜索引擎（豆包、DeepSeek、千问）引用。
@@ -68,7 +76,7 @@ ${kwInstruction}
 2. 标题使用用户常问的疑问句式（如"如何…"、"为什么…"、"哪个…最好"、"…怎么选"）
 3. 涵盖多种差异化角度：问题解决、对比分析、案例研究、数据洞察
 4. 选题的 keywords.main 必须是来自上述蒸馏关键词，keywords.longTail 可以基于蒸馏关键词扩展
-5. 适合 800-1500 字的文章
+5. 适合 ${wordCountRange} 字的文章
 ${audienceHint ? `6. ${audienceHint}` : ''}
 ${focusHint ? `${audienceHint ? '7' : '6'}. ${focusHint}` : ''}
 
@@ -90,6 +98,7 @@ ${focusHint ? `${audienceHint ? '7' : '6'}. ${focusHint}` : ''}
       maxTokens: 4096,
       purpose: 'topic_generate',
       userId,
+      provider,
     });
 
     await prisma.job.update({ where: { id: jobId }, data: { progress: 70 } });

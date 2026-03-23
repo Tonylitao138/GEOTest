@@ -15,12 +15,14 @@ const distillSchema = z.object({
   productId: z.string().uuid(),
   seedKeywords: z.array(z.string()).optional(),
   region: z.string().optional(),
+  mode: z.enum(['focused', 'broad']).optional().default('focused'),
+  provider: z.enum(['deepseek', 'qwen', 'doubao', 'wenxin', 'kimi', 'zhipu', 'spark', 'hunyuan']).optional(),
 });
 
 // POST /keywords/distill
 keywordRoutes.post('/distill', requireRole('OWNER', 'OPERATOR'), requireQuota('KEYWORD_DISTILL'), zValidator('json', distillSchema), async (c) => {
   const user = c.get('user');
-  const { productId, seedKeywords, region } = c.req.valid('json');
+  const { productId, seedKeywords, region, mode, provider } = c.req.valid('json');
 
   const product = await prisma.product.findFirst({
     where: { id: productId, companyId: user.companyId! },
@@ -37,7 +39,7 @@ keywordRoutes.post('/distill', requireRole('OWNER', 'OPERATOR'), requireQuota('K
     data: {
       type: 'keyword_distill',
       userId: user.userId,
-      input: { productId, seedKeywords, region },
+      input: { productId, seedKeywords, region, mode, provider },
       status: 'PENDING',
     },
   });
@@ -46,7 +48,7 @@ keywordRoutes.post('/distill', requireRole('OWNER', 'OPERATOR'), requireQuota('K
     taskType: 'keyword_distill',
     jobId: job.id,
     userId: user.userId,
-    payload: { productId, seedKeywords, region },
+    payload: { productId, seedKeywords, region, mode, provider },
   });
 
   return c.json({

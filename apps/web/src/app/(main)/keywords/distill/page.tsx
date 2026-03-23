@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Beaker, Search, CheckCircle2, Play, Lock, X, Zap } from 'lucide-react';
+import { Beaker, Search, CheckCircle2, Play, Lock, AlertCircle } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
+import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
 
 interface Product {
   id: string;
@@ -17,53 +18,6 @@ interface QuotaInfo {
   remaining: number;
 }
 
-function UpgradeModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-card rounded-lg shadow-2xl w-full max-w-md p-8 text-center">
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-muted-foreground hover:bg-muted/80 transition-colors cursor-pointer"
-        >
-          <X size={16} />
-        </button>
-        <div className="w-14 h-14 rounded-lg bg-muted flex items-center justify-center mx-auto mb-5">
-          <Lock size={24} className="text-foreground" />
-        </div>
-        <h2 className="text-xl font-bold text-foreground mb-2">需要升级才能继续</h2>
-        <p className="text-sm text-muted-foreground mb-6 leading-relaxed">
-          注册体验版仅提供 1 次关键词蒸馏。<br />
-          升级基础版，解锁更多蒸馏次数和完整 GEO 功能。
-        </p>
-        <div className="space-y-3 text-left mb-6">
-          {[
-            '基础版 ¥99/月：每月蒸馏 5 次，生成文章 10 篇',
-            'Plus ¥199/月：每月蒸馏 50 次，生成文章 100 篇',
-            'Pro ¥299/月：每月蒸馏 200 次，生成文章 300 篇',
-          ].map((item) => (
-            <div key={item} className="flex items-center gap-2.5 text-sm text-muted-foreground">
-              <Zap size={14} className="text-foreground/80 flex-shrink-0" />
-              {item}
-            </div>
-          ))}
-        </div>
-        <button
-          onClick={onClose}
-          className="w-full py-3 bg-foreground text-background text-sm font-semibold rounded-lg hover:bg-foreground text-background transition-colors cursor-pointer"
-        >
-          查看升级方案
-        </button>
-        <button
-          onClick={onClose}
-          className="mt-3 text-xs text-muted-foreground hover:text-muted-foreground transition-colors cursor-pointer"
-        >
-          暂不升级
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export default function KeywordDistillPage() {
   const router = useRouter();
@@ -74,6 +28,7 @@ export default function KeywordDistillPage() {
   const [loading, setLoading] = useState(true);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [error, setError] = useState('');
 
   const user = getUser();
   const isFree = user?.planType === 'FREE';
@@ -111,10 +66,24 @@ export default function KeywordDistillPage() {
     }
 
     setDistilling(true);
-    setTimeout(() => {
-      setDistilling(false);
+    setError('');
+    try {
+      const seedKeywords = keyword.split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+      const res = await apiFetch<{ jobId: string }>('/keywords/distill', {
+        method: 'POST',
+        body: { productId: selectedProduct, seedKeywords },
+      });
+      sessionStorage.setItem(`distill_job_${selectedProduct}`, res.jobId);
       router.push(`/keywords/${selectedProduct}`);
-    }, 2000);
+    } catch (err: any) {
+      const msg = err.message || '';
+      if (isQuotaError(msg)) {
+        setShowUpgrade(true);
+      } else {
+        setError(msg || '启动蒸馏任务失败，请稍后重试');
+      }
+      setDistilling(false);
+    }
   };
 
   const isQuotaExhausted = isFree && quota !== null && quota.remaining <= 0;
@@ -191,6 +160,13 @@ export default function KeywordDistillPage() {
               </p>
             </div>
 
+            {error && (
+              <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">
+                <AlertCircle size={14} className="flex-shrink-0" />
+                {error}
+              </div>
+            )}
+
             <div className="pt-4">
               <button
                 onClick={handleDistill}
@@ -200,15 +176,16 @@ export default function KeywordDistillPage() {
                 {distilling ? (
                   <>
                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>AI分析中 (预计需要10-30秒)...</span>
+                    <span>提交中，即将跳转...</span>
                   </>
                 ) : (
                   <>
                     <Play size={18} />
-                    <span>开始优化</span>
+                    <span>开始蒸馏</span>
                   </>
                 )}
               </button>
+              <p className="text-xs text-muted-foreground text-center mt-2">提交后自动跳转到蒸馏结果页，AI 在后台处理（约 1-3 分钟）</p>
             </div>
           </div>
         </div>
@@ -217,7 +194,7 @@ export default function KeywordDistillPage() {
           <div className="bg-gradient-to-r from-muted/50 to-muted/50 border border-border rounded-lg p-6 flex items-center justify-between gap-4">
             <div>
               <h3 className="font-semibold text-foreground mb-1">解锁更多蒸馏次数</h3>
-              <p className="text-sm text-muted-foreground">升级套餐，每月可蒸馏 50~300 个关键词，批量生成高质量 GEO 内容</p>
+              <p className="text-sm text-muted-foreground">升级套餐，每月可蒸馏 10~150 次，批量生成高质量 GEO 内容</p>
             </div>
             <button
               onClick={() => setShowUpgrade(true)}

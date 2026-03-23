@@ -31,7 +31,7 @@ services:
       - geo-net
 
   qdrant:
-    image: qdrant/qdrant:v1.12.5
+    image: qdrant/qdrant:v1.17.0
     restart: always
     volumes:
       - qdrant_data:/qdrant/storage
@@ -63,8 +63,9 @@ services:
       PASSWORD_SALT: ${PASSWORD_SALT}
       ALI_SMS_ACCESS_KEY_ID: ${ALI_SMS_ACCESS_KEY_ID}
       ALI_SMS_ACCESS_KEY_SECRET: ${ALI_SMS_ACCESS_KEY_SECRET}
-      ALI_SMS_SIGN_NAME: ${ALI_SMS_SIGN_NAME:-GEO系统}
+      ALI_SMS_SIGN_NAME: ${ALI_SMS_SIGN_NAME}
       ALI_SMS_TEMPLATE_CODE: ${ALI_SMS_TEMPLATE_CODE}
+      ALI_SMS_VALID_MIN: ${ALI_SMS_VALID_MIN:-10}
       SMTP_HOST: ${SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_USER: ${SMTP_USER}
@@ -78,6 +79,21 @@ services:
       QWEN_API_KEY: ${QWEN_API_KEY}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode}
       QWEN_MODEL: ${QWEN_MODEL:-qwen-plus}
+      WENXIN_API_KEY: ${WENXIN_API_KEY}
+      WENXIN_BASE_URL: ${WENXIN_BASE_URL:-https://qianfan.baidubce.com}
+      WENXIN_MODEL: ${WENXIN_MODEL:-ernie-4.0-8k}
+      KIMI_API_KEY: ${KIMI_API_KEY}
+      KIMI_BASE_URL: ${KIMI_BASE_URL:-https://api.moonshot.cn}
+      KIMI_MODEL: ${KIMI_MODEL:-moonshot-v1-8k}
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY}
+      ZHIPU_BASE_URL: ${ZHIPU_BASE_URL:-https://open.bigmodel.cn/api/paas}
+      ZHIPU_MODEL: ${ZHIPU_MODEL:-glm-4-flash}
+      SPARK_API_KEY: ${SPARK_API_KEY}
+      SPARK_BASE_URL: ${SPARK_BASE_URL:-https://spark-api-open.xf-yun.com}
+      SPARK_MODEL: ${SPARK_MODEL:-generalv3.5}
+      HUNYUAN_API_KEY: ${HUNYUAN_API_KEY}
+      HUNYUAN_BASE_URL: ${HUNYUAN_BASE_URL:-https://api.hunyuan.cloud.tencent.com}
+      HUNYUAN_MODEL: ${HUNYUAN_MODEL:-hunyuan-pro}
       YUNGOUOS_MCH_ID: ${YUNGOUOS_MCH_ID}
       YUNGOUOS_PAY_KEY: ${YUNGOUOS_PAY_KEY}
       YUNGOUOS_NOTIFY_URL: ${YUNGOUOS_NOTIFY_URL}

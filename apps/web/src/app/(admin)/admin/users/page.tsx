@@ -11,16 +11,24 @@ interface UserItem {
   _count: { subAccounts: number };
 }
 
-type PlanType = 'FREE' | 'REFERRAL' | 'YEARLY_STARTER' | 'YEARLY_PRO' | 'YEARLY_ULTIMATE' | 'SPECIAL';
+type PlanType = 'FREE' | 'REFERRAL' | 'SPECIAL' | 'BASIC' | 'PRO' | 'ULTIMATE';
 
 const PLAN_LABELS: Record<string, string> = {
-  FREE: '免费', REFERRAL: '推荐', YEARLY_STARTER: '初级', YEARLY_PRO: '中级', YEARLY_ULTIMATE: '高级', SPECIAL: '特殊',
+  FREE: '免费',
+  BASIC: '基础版', PRO: '专业版', ULTIMATE: '旗舰版',
+  SPECIAL: '特殊',
+};
+
+const PLAN_DISPLAY: Record<string, string> = {
+  ...PLAN_LABELS,
+  REFERRAL: '推荐',
 };
 
 const PLAN_BADGE: Record<string, string> = {
   FREE: 'bg-gray-700 text-muted-foreground/60', REFERRAL: 'bg-foreground text-background',
-  YEARLY_STARTER: 'bg-amber-900 text-amber-300', YEARLY_PRO: 'bg-emerald-900 text-emerald-300',
-  YEARLY_ULTIMATE: 'bg-rose-900 text-rose-300', SPECIAL: 'bg-foreground text-background',
+  BASIC: 'bg-amber-800 text-amber-200', PRO: 'bg-emerald-800 text-emerald-200',
+  ULTIMATE: 'bg-rose-800 text-rose-200',
+  SPECIAL: 'bg-foreground text-background',
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -35,7 +43,7 @@ const PLAN_RIGHTS = [
   {
     type: 'FREE',
     name: '免费',
-    details: ['关键词蒸馏 1 次', '文章生成 0 篇', '发布 0 次', '存储 0 MB', '子账号 0 个', '引用监测：否'],
+    details: ['关键词蒸馏 3 次/月', '文章生成 5 篇/月', '发布 10 次/月', '存储 500 MB', '仅主账号', '引用监测：否'],
   },
   {
     type: 'REFERRAL',
@@ -43,19 +51,19 @@ const PLAN_RIGHTS = [
     details: ['一次性额度（非月度）', '关键词蒸馏 3 次', '文章生成 3 篇', '发布 3 次', '存储 10 MB', '子账号 0 个'],
   },
   {
-    type: 'YEARLY_STARTER',
-    name: '初级',
-    details: ['每月关键词蒸馏 50 次', '每月文章生成 100 篇', '每月发布 100 次', '存储 500 MB', '子账号 3 个', '引用监测：是'],
+    type: 'BASIC',
+    name: '基础版',
+    details: ['每月蒸馏 10 次', '每月文章 20 篇', '每月发布 60 次', '存储 5 GB', '1 个免费操作员', '¥399/月 或 ¥299/月（年付）'],
   },
   {
-    type: 'YEARLY_PRO',
-    name: '中级',
-    details: ['每月关键词蒸馏 150 次', '每月文章生成 300 篇', '每月发布 300 次', '存储 2 GB', '子账号 5 个', '引用监测/高级分析：是'],
+    type: 'PRO',
+    name: '专业版',
+    details: ['每月蒸馏 30 次', '每月文章 60 篇', '每月发布 180 次', '存储 20 GB', '3 个免费操作员', '¥999/月 或 ¥799/月（年付）'],
   },
   {
-    type: 'YEARLY_ULTIMATE',
-    name: '高级',
-    details: ['每月关键词蒸馏 300 次', '每月文章生成 500 篇', '每月发布 500 次', '存储 5 GB', '子账号 10 个', '引用监测/高级分析：是'],
+    type: 'ULTIMATE',
+    name: '旗舰版',
+    details: ['每月蒸馏 150 次', '每月文章 300 篇', '每月发布 900 次', '存储 100 GB', '10 个免费操作员', '¥2999/月 或 ¥2499/月（年付）'],
   },
   {
     type: 'SPECIAL',
@@ -196,7 +204,7 @@ export default function AdminUsersPage() {
                 <td className="px-4 py-3 text-muted-foreground text-xs">{u.company?.name || '—'}</td>
                 <td className="px-4 py-3 text-center">
                   <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${PLAN_BADGE[u.planType] || 'bg-gray-700 text-muted-foreground/60'}`}>
-                    {PLAN_LABELS[u.planType] || u.planType}
+                    {PLAN_DISPLAY[u.planType] || u.planType}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-center">
@@ -263,12 +271,11 @@ export default function AdminUsersPage() {
                   onChange={(e) => setSelectedPlan(e.target.value as PlanType)}
                   className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:border-amber-500"
                 >
-                  <option value="FREE" className="bg-card text-foreground">免费</option>
-                  <option value="REFERRAL" className="bg-card text-foreground">推荐</option>
-                  <option value="YEARLY_STARTER" className="bg-card text-foreground">初级</option>
-                  <option value="YEARLY_PRO" className="bg-card text-foreground">中级</option>
-                  <option value="YEARLY_ULTIMATE" className="bg-card text-foreground">高级</option>
-                  <option value="SPECIAL" className="bg-card text-foreground">特殊</option>
+                  <option value="FREE" className="bg-card text-foreground">免费版</option>
+                  <option value="BASIC" className="bg-card text-foreground">基础版（¥399/月）</option>
+                  <option value="PRO" className="bg-card text-foreground">专业版（¥999/月）</option>
+                  <option value="ULTIMATE" className="bg-card text-foreground">旗舰版（¥2999/月）</option>
+                  <option value="SPECIAL" className="bg-card text-foreground">特殊账户</option>
                 </select>
               </div>
               <p className="text-xs text-muted-foreground">确认后将立即更新该用户套餐。</p>

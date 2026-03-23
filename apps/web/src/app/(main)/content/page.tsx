@@ -44,6 +44,7 @@ export default function ContentPage() {
   const [genWarning, setGenWarning] = useState('');
   const [justGeneratedIds, setJustGeneratedIds] = useState<string[]>([]);
   const [latestGeneratedId, setLatestGeneratedId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getUser()) { router.replace('/login'); return; }
@@ -99,28 +100,45 @@ export default function ContentPage() {
         method: 'POST',
         body: { topicId },
       });
-      let attempts = 0;
-      while (attempts < 75) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const job = await apiFetch<{ status: string }>(`/jobs/${data.jobId}`);
-        if (job.status === 'completed') { await loadContents(); break; }
-        if (job.status === 'failed') { setError('内容生成失败'); break; }
-        attempts++;
-      }
+      const jobId = data.jobId;
+      const poll = async () => {
+        for (let attempts = 0; attempts < 75; attempts++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          try {
+            const job = await apiFetch<{ status: string }>(`/jobs/${jobId}`);
+            if (job.status === 'completed') {
+              await loadContents();
+              setGenerating(false);
+              return;
+            }
+            if (job.status === 'failed') {
+              setError('内容生成失败');
+              setGenerating(false);
+              return;
+            }
+          } catch {}
+        }
+        setError('生成超时，请刷新列表查看');
+        setGenerating(false);
+      };
+      poll();
     } catch (err: any) {
       setError(err.message);
-    } finally {
       setGenerating(false);
     }
   }
 
   async function handleDelete(contentId: string) {
+    if (deletingId) return;
     if (!confirm('确定删除此文章？删除后不可恢复。')) return;
+    setDeletingId(contentId);
     try {
       await apiFetch(`/content/${contentId}`, { method: 'DELETE' });
       await loadContents();
     } catch (err: any) {
       setError(err.message);
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -237,9 +255,12 @@ export default function ContentPage() {
       )}
 
       {topicId && (
-        <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 rounded-lg bg-foreground text-background text-sm font-medium hover:bg-foreground/90 disabled:opacity-50 cursor-pointer">
-          {generating ? '生成中...' : '为此选题生成内容'}
-        </button>
+        <div className="flex flex-col gap-1">
+          <button onClick={handleGenerate} disabled={generating} className="w-fit px-4 py-2 rounded-lg bg-foreground text-background text-sm font-medium hover:bg-foreground/90 disabled:opacity-50 cursor-pointer">
+            {generating ? '生成中...' : '为此选题生成内容'}
+          </button>
+          {generating && <span className="text-xs text-muted-foreground">生成中，完成后将自动刷新列表，可继续浏览本页</span>}
+        </div>
       )}
 
       {filtered.length === 0 ? (
@@ -329,7 +350,7 @@ export default function ContentPage() {
                         {checkingId === item.id ? '检查中...' : item.status === 'CHECKED' ? '重新质检' : '质量检查'}
                       </button>
                     )}
-                    <button onClick={() => handleDelete(item.id)} className="text-muted-foreground/60 hover:text-destructive transition-colors" title="删除文章">
+                    <button onClick={() => handleDelete(item.id)} disabled={deletingId === item.id} className="text-muted-foreground/60 hover:text-destructive transition-colors disabled:opacity-40 disabled:cursor-not-allowed" title="删除文章">
                       <Trash2 size={14} />
                     </button>
                   </div>

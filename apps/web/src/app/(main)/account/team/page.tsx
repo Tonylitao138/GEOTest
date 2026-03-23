@@ -7,7 +7,6 @@ import {
   Users,
   Plus,
   Shield,
-  Eye,
   Loader2,
   AlertCircle,
   ChevronLeft,
@@ -28,7 +27,6 @@ interface SubAccount {
 const ROLE_LABELS: Record<string, { text: string; icon: React.ElementType; color: string }> = {
   OWNER: { text: '主账号', icon: Crown, color: 'text-amber-600 bg-muted' },
   OPERATOR: { text: '操作员', icon: Shield, color: 'text-foreground bg-muted' },
-  VIEWER: { text: '查看者', icon: Eye, color: 'text-muted-foreground bg-muted' },
 };
 
 const STATUS_LABELS: Record<string, { text: string; color: string }> = {
@@ -43,7 +41,7 @@ export default function TeamPage() {
   const [error, setError] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [addEmail, setAddEmail] = useState('');
-  const [addRole, setAddRole] = useState<'OPERATOR' | 'VIEWER'>('OPERATOR');
+  const [addRole] = useState<'OPERATOR'>('OPERATOR');
   const [isAdding, setIsAdding] = useState(false);
 
   const user = getUser();
@@ -151,7 +149,7 @@ export default function TeamPage() {
       {accounts.length > 0 ? (
         <div className="bg-card rounded-lg shadow-sm border border-border divide-y divide-gray-50">
           {accounts.map((acc) => {
-            const roleInfo = ROLE_LABELS[acc.role] || ROLE_LABELS.VIEWER;
+            const roleInfo = ROLE_LABELS[acc.role] || ROLE_LABELS.OPERATOR;
             const statusInfo = STATUS_LABELS[acc.status] || STATUS_LABELS.ACTIVE;
             const RoleIcon = roleInfo.icon;
             return (
@@ -169,14 +167,9 @@ export default function TeamPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <select
-                    value={acc.role}
-                    onChange={(e) => handleChangeRole(acc.id, e.target.value)}
-                    className="text-xs border border-border rounded-lg px-2 py-1 bg-card cursor-pointer focus:outline-none focus:ring-1 focus:ring-foreground"
-                  >
-                    <option value="OPERATOR">操作员</option>
-                    <option value="VIEWER">查看者</option>
-                  </select>
+                  <span className={`text-xs px-2 py-0.5 rounded-full ${roleInfo.color}`}>
+                    {roleInfo.text}
+                  </span>
                   <span className={`text-xs px-2 py-0.5 rounded-full ${statusInfo.color}`}>
                     {statusInfo.text}
                   </span>
@@ -221,21 +214,12 @@ export default function TeamPage() {
               </div>
               <div>
                 <label className="text-sm text-muted-foreground block mb-1.5">角色权限</label>
-                <div className="flex gap-3">
-                  <label className={`flex-1 flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-colors ${addRole === 'OPERATOR' ? 'border-border bg-muted' : 'border-border'}`}>
-                    <input type="radio" name="role" checked={addRole === 'OPERATOR'} onChange={() => setAddRole('OPERATOR')} className="accent-sky-500" />
-                    <div>
-                      <p className="text-sm font-medium text-foreground">操作员</p>
-                      <p className="text-xs text-muted-foreground">可执行生成、发布等操作</p>
-                    </div>
-                  </label>
-                  <label className={`flex-1 flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-colors ${addRole === 'VIEWER' ? 'border-border bg-muted' : 'border-border'}`}>
-                    <input type="radio" name="role" checked={addRole === 'VIEWER'} onChange={() => setAddRole('VIEWER')} className="accent-sky-500" />
-                    <div>
-                      <p className="text-sm font-medium text-foreground">查看者</p>
-                      <p className="text-xs text-muted-foreground">只能查看，不能操作</p>
-                    </div>
-                  </label>
+                <div className="flex items-center gap-2 p-3 border border-border rounded-lg bg-muted">
+                  <Shield size={14} className="text-foreground" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">操作员</p>
+                    <p className="text-xs text-muted-foreground">可执行生成、发布等操作，不能删除数据</p>
+                  </div>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">子账号只能操作，不能删除任何数据。权限由主账号统一管理。</p>

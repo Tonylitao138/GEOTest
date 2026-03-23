@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { requireQuota } from '../middleware/quota-guard';
 import { recordUsage } from '../lib/quota';
+import { schedule72hMonitor } from '../services/publication-monitor-scheduler';
 
 export const publishRoutes = new Hono();
 
@@ -171,6 +172,9 @@ publishRoutes.post('/:id/confirm', requireRole('OWNER', 'OPERATOR'), zValidator(
     data: { status: 'PUBLISHED' },
   });
 
+  // 登记 72h 后监测任务（非阻塞）
+  schedule72hMonitor(id, user.userId).catch(() => {});
+
   return c.json({ success: true, data: { id, status: 'SUCCESS' } });
 });
 
@@ -238,17 +242,17 @@ publishRoutes.post('/:id/cancel', requireRole('OWNER', 'OPERATOR'), async (c) =>
   return c.json({ success: true, data: { id, status: 'failed' } });
 });
 
-// DELETE /publish/:id — 删除已终态的发布记录
+// DELETE /publish/:id — 删除发布记录（任意状态均可）
 publishRoutes.delete('/:id', requireRole('OWNER', 'OPERATOR'), async (c) => {
   const user = c.get('user');
   const { id } = c.req.param();
 
   const pub = await prisma.publication.findFirst({
-    where: { id, status: { in: ['FAILED', 'SUCCESS'] } },
+    where: { id },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
   if (!pub || pub.content.topic.product.companyId !== user.companyId) {
-    return c.json({ success: false, error: { code: '1002', message: '记录不存在或不可删除' } }, 404);
+    return c.json({ success: false, error: { code: '1002', message: '记录不存在' } }, 404);
   }
 
   await prisma.publication.delete({ where: { id } });

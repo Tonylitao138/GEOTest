@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE = 'http://localhost:3001/api/v1';
+const DEFAULT_API_BASE = 'http://localhost:3620/api/v1';
 const POLL_INTERVAL_MS = 10_000;
 
 let apiBase = DEFAULT_API_BASE;
@@ -49,11 +49,10 @@ async function pollTasks() {
       headers: { 'X-Extension-Token': extensionToken },
     });
     const json = await res.json();
-    if (!json.success || !json.data.tasks.length) return;
+    if (!json.success) return;
 
-    const tasks = json.data.tasks;
+    const tasks = json.data.tasks || [];
     updateBadge(tasks.length);
-
     chrome.storage.local.set({ pendingTasks: tasks });
   } catch (err) {
     console.error('[智荐通] 轮询失败:', err.message);

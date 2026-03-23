@@ -6,11 +6,11 @@ import { requireAuth, requireRole } from '../middleware/auth';
 
 const createAccountSchema = z.object({
   email: z.string().email(),
-  role: z.enum(['OPERATOR', 'VIEWER']),
+  role: z.enum(['OPERATOR']),
 });
 
 const updateAccountSchema = z.object({
-  role: z.enum(['OPERATOR', 'VIEWER']).optional(),
+  role: z.enum(['OPERATOR']).optional(),
   status: z.enum(['ACTIVE', 'DISABLED']).optional(),
 });
 

@@ -76,7 +76,8 @@ subscriptionRoutes.get('/plans', async (c) => {
 });
 
 const upgradeSchema = z.object({
-  planType: z.enum(['YEARLY_STARTER', 'YEARLY_PRO', 'YEARLY_ULTIMATE']),
+  planType: z.enum(['BASIC', 'PRO', 'ULTIMATE']),
+  billingCycle: z.enum(['monthly', 'yearly']).optional().default('yearly'),
 });
 
 // POST /subscription/upgrade — 升级/变更套餐（跳转支付）
@@ -139,7 +140,8 @@ const buyBoosterSchema = z.object({
 subscriptionRoutes.post('/boosters/buy', requireRole('OWNER'), zValidator('json', buyBoosterSchema), async (c) => {
   const user = c.get('user');
 
-  if (user.planType === 'FREE' || user.planType === 'REFERRAL') {
+  const FREE_PLANS = ['FREE', 'REFERRAL'];
+  if (FREE_PLANS.includes(user.planType)) {
     return c.json({ success: false, error: { code: '4003', message: '充值包仅限付费用户购买，请先升级套餐' } }, 403);
   }
 

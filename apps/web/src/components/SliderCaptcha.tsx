@@ -120,21 +120,40 @@ export default function SliderCaptcha({ onVerified, fetchToken, reset }: SliderC
   if (!mounted) {
     return (
       <div className="space-y-1.5">
-        <span className="text-xs text-gray-400">拖动滑块完成验证</span>
-        <div
-          className="relative h-10 rounded-lg border border-gray-700 bg-gray-800/60"
-          style={{ width: TRACK_WIDTH }}
-        />
+        <span className="text-xs" style={{ color: 'rgba(255,255,255,0.3)' }}>拖动滑块完成验证</span>
+        <div className="relative h-10 rounded-lg" style={{ width: TRACK_WIDTH, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)' }} />
       </div>
     );
   }
 
   const fillWidth = position + HANDLE_SIZE / 2;
 
+  const trackStyle = verified
+    ? { border: '1px solid rgba(62,198,216,0.4)', background: 'rgba(62,198,216,0.07)' }
+    : failed
+    ? { border: '1px solid rgba(239,68,68,0.35)', background: 'rgba(239,68,68,0.06)' }
+    : { border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)' };
+
+  const fillStyle = verified
+    ? { background: 'rgba(62,198,216,0.2)' }
+    : failed
+    ? { background: 'rgba(239,68,68,0.15)' }
+    : { background: 'rgba(255,255,255,0.07)' };
+
+  const handleStyle = verified
+    ? { background: '#3ec6d8', cursor: 'default' }
+    : isDragging
+    ? { background: 'rgba(255,255,255,0.2)', cursor: 'grabbing', transform: 'scale(1.05)' }
+    : failed
+    ? { background: 'rgba(239,68,68,0.5)', cursor: 'grab' }
+    : { background: 'rgba(255,255,255,0.15)', cursor: 'grab' };
+
+  const textColor = verified ? '#3ec6d8' : failed ? 'rgba(239,68,68,0.8)' : 'rgba(255,255,255,0.28)';
+
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-gray-400">
+        <span className="text-xs" style={{ color: 'rgba(255,255,255,0.3)' }}>
           {verified ? '验证通过' : '拖动滑块到最右端完成验证'}
         </span>
         {!verified && (
@@ -142,7 +161,10 @@ export default function SliderCaptcha({ onVerified, fetchToken, reset }: SliderC
             type="button"
             onClick={handleRefresh}
             disabled={loading}
-            className="text-gray-500 hover:text-gray-300 transition-colors disabled:opacity-40"
+            className="transition-colors disabled:opacity-40"
+            style={{ color: 'rgba(255,255,255,0.25)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.6)'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.25)'; }}
             title="刷新验证"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
@@ -152,58 +174,35 @@ export default function SliderCaptcha({ onVerified, fetchToken, reset }: SliderC
 
       {/* 滑轨 */}
       <div
-        className={`relative h-10 rounded-lg border select-none overflow-hidden transition-colors ${
-          verified
-            ? 'border-emerald-600 bg-emerald-950/40'
-            : failed
-            ? 'border-red-600 bg-red-950/30'
-            : 'border-gray-700 bg-gray-800/60'
-        }`}
-        style={{ width: TRACK_WIDTH }}
+        className="relative h-10 rounded-lg select-none overflow-hidden transition-colors"
+        style={{ width: TRACK_WIDTH, ...trackStyle }}
       >
         {/* 填充条 */}
         <div
-          className={`absolute left-0 top-0 bottom-0 rounded-lg transition-colors ${
-            verified ? 'bg-emerald-700/50' : failed ? 'bg-red-700/40' : 'bg-foreground text-background/30'
-          }`}
-          style={{ width: fillWidth, transition: isDragging ? 'none' : 'width 0.3s ease' }}
+          className="absolute left-0 top-0 bottom-0 rounded-lg"
+          style={{ width: fillWidth, transition: isDragging ? 'none' : 'width 0.3s ease', ...fillStyle }}
         />
 
         {/* 提示文字 */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className={`text-xs font-medium transition-opacity ${
-            verified ? 'text-emerald-400' : failed ? 'text-destructive' : 'text-gray-500'
-          } ${position > 30 && !verified ? 'opacity-0' : 'opacity-70'}`}>
+          <span className="text-xs font-medium transition-opacity"
+            style={{ color: textColor, opacity: position > 30 && !verified ? 0 : 0.9 }}>
             {verified ? '验证成功' : failed ? '请重试' : '向右滑动'}
           </span>
-          {verified && (
-            <CheckCircle size={14} className="text-emerald-400 ml-1.5" />
-          )}
+          {verified && <CheckCircle size={14} style={{ color: '#3ec6d8', marginLeft: 6 }} />}
         </div>
 
         {/* 滑块手柄 */}
         <div
-          className={`absolute top-1 bottom-1 rounded-md flex items-center justify-center shadow-md select-none ${
-            verified
-              ? 'bg-emerald-500 cursor-default'
-              : isDragging
-              ? 'cursor-grabbing bg-muted/500 scale-105'
-              : failed
-              ? 'bg-destructive/100 cursor-grab'
-              : 'bg-gray-200 hover:bg-white cursor-grab'
-          }`}
-          style={{
-            left: position,
-            width: HANDLE_SIZE,
-            transition: isDragging ? 'none' : 'left 0.3s ease',
-          }}
+          className="absolute top-1 bottom-1 rounded-md flex items-center justify-center shadow-md select-none transition-colors"
+          style={{ left: position, width: HANDLE_SIZE, transition: isDragging ? 'none' : 'left 0.3s ease', ...handleStyle }}
           onMouseDown={verified ? undefined : handleMouseDown}
           onTouchStart={verified ? undefined : handleTouchStart}
         >
           {verified ? (
-            <CheckCircle size={16} className="text-background" />
+            <CheckCircle size={16} style={{ color: '#0d0d0d' }} />
           ) : (
-            <span className={`text-lg font-bold select-none ${isDragging ? 'text-background' : 'text-gray-500'}`}>
+            <span className="text-lg font-bold select-none" style={{ color: isDragging ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.5)' }}>
               ›
             </span>
           )}

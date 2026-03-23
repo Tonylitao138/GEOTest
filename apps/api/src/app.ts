@@ -27,6 +27,8 @@ import { dashboardRoutes } from './routes/dashboard';
 import { subscriptionRoutes } from './routes/subscription';
 import { paymentRoutes } from './routes/payment';
 import { adminRoutes } from './routes/admin';
+import { geoAnalyzeRoutes } from './routes/geo-analyze';
+import { notificationRoutes } from './routes/notifications';
 import { serveStatic } from 'hono/serve-static';
 
 const app = new Hono().basePath('/api/v1');
@@ -70,5 +72,7 @@ app.route('/dashboard', dashboardRoutes);
 app.route('/subscription', subscriptionRoutes);
 app.route('/payment', paymentRoutes);
 app.route('/admin', adminRoutes);
+app.route('/geo-analyze', geoAnalyzeRoutes);
+app.route('/notifications', notificationRoutes);
 
 export { app };

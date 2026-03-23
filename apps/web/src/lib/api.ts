@@ -18,7 +18,13 @@ async function tryRefreshToken(): Promise<boolean> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: rt }),
     });
-    const json = await res.json();
+    const text = await res.text();
+    let json: { success?: boolean; data?: { accessToken?: string; refreshToken?: string; user?: unknown } };
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      return false;
+    }
     if (json.success && json.data) {
       localStorage.setItem('accessToken', json.data.accessToken);
       localStorage.setItem('refreshToken', json.data.refreshToken);
@@ -49,7 +55,13 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiOptions = {})
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 
-  const json = await res.json();
+  const text = await res.text();
+  let json: { success?: boolean; data?: unknown; error?: { code?: string; message?: string } };
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    throw new ApiError('INVALID_JSON', res.status >= 500 ? '服务暂时异常，请稍后重试' : '响应格式错误', res.status);
+  }
 
   if (!json.success) {
     if ((json.error?.code === '2002' || json.error?.code === '2003' || res.status === 401) && token) {

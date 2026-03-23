@@ -55,42 +55,63 @@ function showMsg(text, type) {
 
 function loadTasks() {
   chrome.runtime.sendMessage({ type: 'POLL_NOW' }, () => {
-    chrome.storage.local.get('pendingTasks', (result) => {
-      renderTasks(result.pendingTasks || []);
-    });
+    setTimeout(() => {
+      chrome.storage.local.get('pendingTasks', (result) => {
+        renderTasks(result.pendingTasks || []);
+      });
+    }, 1500);
   });
 }
 
 function renderTasks(tasks) {
   const list = $('taskList');
+  list.innerHTML = '';
+
   if (!tasks.length) {
-    list.innerHTML = '<div class="empty">暂无待发布任务</div>';
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = '暂无待发布任务';
+    list.appendChild(empty);
     return;
   }
 
-  list.innerHTML = tasks.map((t) => `
-    <div class="task-card" data-id="${t.publicationId}">
-      <div class="task-title" title="${escHtml(t.title)}">${escHtml(t.title)}</div>
-      <div class="task-meta">
-        <span>${t.platform}</span>
-        <span>${t.accountDisplayName || '默认账号'}</span>
-      </div>
-      <div class="task-actions">
-        <button class="task-btn exec" data-pub-id="${t.publicationId}" data-platform="${t.platform}">执行发布</button>
-        <button class="task-btn skip" data-skip-id="${t.publicationId}">跳过</button>
-      </div>
-    </div>
-  `).join('');
+  tasks.forEach((t) => {
+    const card = document.createElement('div');
+    card.className = 'task-card';
 
-  list.querySelectorAll('.task-btn.exec').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      handleExec(btn.dataset.pubId, btn.dataset.platform);
-    });
-  });
-  list.querySelectorAll('.task-btn.skip').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      handleSkip(btn.dataset.skipId);
-    });
+    const titleEl = document.createElement('div');
+    titleEl.className = 'task-title';
+    titleEl.title = t.title || '';
+    titleEl.textContent = t.title || '';
+    card.appendChild(titleEl);
+
+    const meta = document.createElement('div');
+    meta.className = 'task-meta';
+    const p1 = document.createElement('span');
+    p1.textContent = t.platform || '';
+    const p2 = document.createElement('span');
+    p2.textContent = t.accountDisplayName || '默认账号';
+    meta.appendChild(p1);
+    meta.appendChild(p2);
+    card.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'task-actions';
+
+    const execBtn = document.createElement('button');
+    execBtn.className = 'task-btn exec';
+    execBtn.textContent = '执行发布';
+    execBtn.addEventListener('click', () => handleExec(t.publicationId, t.platform));
+    actions.appendChild(execBtn);
+
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'task-btn skip';
+    skipBtn.textContent = '跳过';
+    skipBtn.addEventListener('click', () => handleSkip(t.publicationId));
+    actions.appendChild(skipBtn);
+
+    card.appendChild(actions);
+    list.appendChild(card);
   });
 }
 
@@ -159,8 +180,3 @@ function handleSkip(pubId) {
   });
 }
 
-function escHtml(str) {
-  const el = document.createElement('span');
-  el.textContent = str || '';
-  return el.innerHTML;
-}

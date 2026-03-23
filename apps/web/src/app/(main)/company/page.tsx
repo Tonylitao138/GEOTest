@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { getUser, refreshTokens } from '@/lib/auth';
-import { Building2, Package, Plus, Trash2, KeyRound, CheckCircle, Info, AlertTriangle, Pencil, X, Save } from 'lucide-react';
+import { Building2, Package, Plus, Trash2, KeyRound, CheckCircle, Info, AlertTriangle, Pencil, X, Save, Cpu } from 'lucide-react';
 import { pinyin } from 'pinyin-pro';
 
 interface Company {
@@ -34,17 +34,35 @@ function generatePinyinUrl(companyName: string): string {
   return clean ? `https://www.${clean}.com` : '';
 }
 
+const COMPANY_CACHE_KEY = 'company_page_cache';
+
+function readCache(): { company: Company; products: Product[] } | null {
+  try {
+    const raw = sessionStorage.getItem(COMPANY_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
 export default function CompanyPage() {
   const router = useRouter();
-  const [company, setCompany] = useState<Company | null>(null);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  // 先用缓存初始化，避免页面切换回来时闪烁空白
+  const cached = typeof window !== 'undefined' ? readCache() : null;
+  const [company, setCompany] = useState<Company | null>(cached?.company ?? null);
+  const [products, setProducts] = useState<Product[]>(cached?.products ?? []);
+  const [loading, setLoading] = useState(!cached);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ msg: string; type: FeedbackType } | null>(null);
-  const [savedSnapshot, setSavedSnapshot] = useState('');
+  const [savedSnapshot, setSavedSnapshot] = useState(
+    cached?.company ? toSnapshot({ name: cached.company.name, industry: cached.company.industry, description: cached.company.description || '', website: (cached.company as any).website || '' }) : ''
+  );
 
-  const [form, setForm] = useState({ name: '', industry: '', description: '', website: '' });
+  const [form, setForm] = useState(
+    cached?.company
+      ? { name: cached.company.name, industry: cached.company.industry, description: cached.company.description || '', website: (cached.company as any).website || '' }
+      : { name: '', industry: '', description: '', website: '' }
+  );
   const [prodForm, setProdForm] = useState({ name: '', description: '' });
   const [showProdForm, setShowProdForm] = useState(false);
 
@@ -53,10 +71,27 @@ export default function CompanyPage() {
   const [editSaving, setEditSaving] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
+  const loadingRef = useRef(false);
+  const mountedRef = useRef(true);
+
   useEffect(() => {
+    mountedRef.current = true;
     if (!getUser()) { router.replace('/login'); return; }
     loadData();
+    checkApiKey();
+    return () => { mountedRef.current = false; };
   }, [router]);
+
+  async function checkApiKey() {
+    try {
+      const data = await apiFetch<{ providers: { hasApiKey: boolean }[] }>('/llm-config');
+      const configured = data.providers.some((p) => p.hasApiKey);
+      if (mountedRef.current) setHasApiKey(configured);
+    } catch {
+      // 无权限或请求失败时不阻断页面
+      if (mountedRef.current) setHasApiKey(null);
+    }
+  }
 
   function setFB(msg: string, type: FeedbackType) {
     setFeedback({ msg, type });
@@ -64,17 +99,25 @@ export default function CompanyPage() {
   }
 
   async function loadData() {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     try {
       const data = await apiFetch<any>('/company');
-      if (data) {
+      if (!mountedRef.current) return;
+      if (data && data.id) {
+        const prods = data.products || [];
         setCompany(data);
         const f = { name: data.name, industry: data.industry, description: data.description || '', website: data.website || '' };
         setForm(f);
         setSavedSnapshot(toSnapshot(f));
-        setProducts(data.products || []);
+        setProducts(prods);
+        try { sessionStorage.setItem(COMPANY_CACHE_KEY, JSON.stringify({ company: data, products: prods })); } catch {}
       }
-    } catch {} finally {
-      setLoading(false);
+    } catch {
+      // 请求失败不清空已有数据
+    } finally {
+      if (mountedRef.current) setLoading(false);
+      loadingRef.current = false;
     }
   }
 
@@ -163,9 +206,16 @@ export default function CompanyPage() {
     if (!editForm.name.trim()) return;
     setEditSaving(true);
     try {
+      const prev = products.find((p) => p.id === id);
+      const nameChanged = prev && prev.name !== editForm.name.trim();
       const data = await apiFetch<Product>(`/company/products/${id}`, { method: 'PATCH', body: editForm });
-      setProducts((prev) => prev.map((p) => p.id === id ? data : p));
+      setProducts((ps) => ps.map((p) => p.id === id ? data : p));
       setEditingId(null);
+      if (nameChanged) {
+        localStorage.removeItem(`kw_basket_${id}`);
+        localStorage.removeItem(`kw_region_${id}`);
+        sessionStorage.removeItem(`distill_job_${id}`);
+      }
       setFB(`产品「${data.name}」已更新`, 'success');
     } catch (err: any) {
       setError(err.message);
@@ -185,6 +235,7 @@ export default function CompanyPage() {
     }
   }
 
+  const [hasApiKey, setHasApiKey] = useState<boolean | null>(null);
   const [clearAllConfirm, setClearAllConfirm] = useState(false);
   async function handleClearAllProducts() {
     try {
@@ -202,6 +253,25 @@ export default function CompanyPage() {
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
         <h1 className="text-xl font-semibold text-foreground">转化目标</h1>
+
+        {/* API Key 未配置提示 */}
+        {hasApiKey === false && (
+          <div className="flex items-start gap-3 p-4 rounded-lg bg-amber-50 border border-amber-300 text-amber-800">
+            <Cpu size={18} className="flex-shrink-0 mt-0.5 text-amber-600" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold">使用前请先配置 AI 模型 API Key</p>
+              <p className="text-xs mt-1 leading-relaxed text-amber-700">
+                智荐通不提供共享 API Key。您需要前往「AI 模型管理」页面，配置至少一个大模型（如 DeepSeek、豆包、通义千问）的 API Key，才能使用关键词蒸馏、文章生成等 AI 功能。
+              </p>
+            </div>
+            <button
+              onClick={() => router.push('/llm')}
+              className="flex-shrink-0 px-3 py-1.5 bg-amber-600 text-white text-xs font-medium rounded-md hover:bg-amber-700 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              去配置 →
+            </button>
+          </div>
+        )}
 
         {feedback && (
           <div className={`flex items-center gap-2 p-4 rounded-lg text-sm ${
@@ -268,27 +338,20 @@ export default function CompanyPage() {
                   <Package className="text-foreground" size={20} />
                   <h2 className="text-base font-semibold">核心产品/服务</h2>
                 </div>
-                <p className="text-xs text-muted-foreground mt-1 ml-7">产品名称会出现在文章标题、正文和结尾中；描述用于让 AI 理解产品卖点</p>
+                <p className="text-xs text-muted-foreground mt-1 ml-7">每个产品对应一套独立的关键词和文章，描述用于让 AI 理解卖点</p>
               </div>
-              {company && !showProdForm && (
-                <div className="flex items-center gap-3">
-                  {products.length > 1 && (
-                    clearAllConfirm ? (
-                      <div className="flex items-center gap-1 text-xs">
-                        <button onClick={handleClearAllProducts} className="text-destructive font-medium hover:text-destructive cursor-pointer">确认清空全部</button>
-                        <span className="text-muted-foreground/60">|</span>
-                        <button onClick={() => setClearAllConfirm(false)} className="text-muted-foreground hover:text-foreground cursor-pointer">取消</button>
-                      </div>
-                    ) : (
-                      <button onClick={() => setClearAllConfirm(true)} className="flex items-center gap-1 text-sm text-destructive hover:text-destructive font-medium cursor-pointer">
-                        <Trash2 size={14} /> 清空全部
-                      </button>
-                    )
-                  )}
-                  <button onClick={() => setShowProdForm(true)} className="flex items-center gap-1 text-sm text-foreground hover:text-foreground font-medium cursor-pointer">
-                    <Plus size={16} /> 添加
+              {company && products.length > 1 && !showProdForm && (
+                clearAllConfirm ? (
+                  <div className="flex items-center gap-1 text-xs">
+                    <button onClick={handleClearAllProducts} className="text-destructive font-medium hover:text-destructive cursor-pointer">确认清空全部</button>
+                    <span className="text-muted-foreground/60">|</span>
+                    <button onClick={() => setClearAllConfirm(false)} className="text-muted-foreground hover:text-foreground cursor-pointer">取消</button>
+                  </div>
+                ) : (
+                  <button onClick={() => setClearAllConfirm(true)} className="flex items-center gap-1 text-sm text-destructive hover:text-destructive font-medium cursor-pointer">
+                    <Trash2 size={14} /> 清空全部
                   </button>
-                </div>
+                )
               )}
             </div>
 
@@ -301,9 +364,10 @@ export default function CompanyPage() {
                 {showProdForm && (
                   <form onSubmit={handleAddProduct} className="mb-6 p-4 bg-muted rounded-lg border border-border space-y-3">
                     <div className="relative">
-                      <input value={prodForm.name} onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })} placeholder="产品/服务名称 *" required className="w-full px-3 py-2 pr-8 rounded-md border border-border text-sm focus:outline-none focus:ring-1 focus:ring-foreground/50" />
+                      <input value={prodForm.name} onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })} placeholder="例如：办公室装修、企业培训、SaaS ERP" required className="w-full px-3 py-2 pr-8 rounded-md border border-border text-sm focus:outline-none focus:ring-1 focus:ring-foreground/50" />
                       {prodForm.name && <button type="button" onClick={() => setProdForm({ ...prodForm, name: '' })} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground"><X size={14} /></button>}
                     </div>
+                    <p className="text-xs text-muted-foreground leading-snug">只填核心产品词，<span className="font-medium text-foreground">不要加地区</span>（如"办公室装修"）。地区在关键词蒸馏时单独选择，系统会自动融入。</p>
                     <div className="relative">
                       <input value={prodForm.description} onChange={(e) => setProdForm({ ...prodForm, description: e.target.value })} placeholder="一句话卖点描述" className="w-full px-3 py-2 pr-8 rounded-md border border-border text-sm focus:outline-none focus:ring-1 focus:ring-foreground/50" />
                       {prodForm.description && <button type="button" onClick={() => setProdForm({ ...prodForm, description: '' })} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground"><X size={14} /></button>}
@@ -316,12 +380,19 @@ export default function CompanyPage() {
                 )}
 
                 {products.length === 0 && !showProdForm ? (
-                  <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground flex-col gap-2">
-                    <Package size={32} className="text-gray-200" />
-                    暂无产品，请添加您的核心产品或服务
+                  <div className="flex-1 flex items-center justify-center flex-col gap-4 py-8">
+                    <Package size={36} className="text-muted-foreground/20" />
+                    <p className="text-sm text-muted-foreground">暂无产品，添加后 AI 将在文章中植入品牌</p>
+                    <button
+                      onClick={() => setShowProdForm(true)}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 transition-colors cursor-pointer shadow-sm"
+                    >
+                      <Plus size={16} />
+                      添加第一个产品
+                    </button>
                   </div>
                 ) : (
-                  <div className="space-y-3 overflow-y-auto pr-1 flex-1">
+                  <div className="space-y-3 overflow-y-auto pr-1 flex-1 pb-1">
                     {products.map((p) => (
                       <div key={p.id} className="group p-4 border border-border rounded-lg hover:border-foreground/20 hover:bg-muted/30 transition-all">
                         {editingId === p.id ? (
@@ -380,6 +451,15 @@ export default function CompanyPage() {
                         )}
                       </div>
                     ))}
+                    {!showProdForm && (
+                      <button
+                        onClick={() => setShowProdForm(true)}
+                        className="w-full flex items-center justify-center gap-2 py-3 rounded-lg border-2 border-dashed border-border text-sm text-muted-foreground hover:border-indigo-400 hover:text-indigo-500 hover:bg-indigo-50/50 transition-all cursor-pointer group"
+                      >
+                        <Plus size={16} className="group-hover:scale-110 transition-transform" />
+                        添加产品 / 服务
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -76,7 +76,9 @@ export default function PlatformAccountsPage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!getUser()) { router.replace('/login'); return; }
+    const user = getUser();
+    if (!user) { router.replace('/login'); return; }
+    if (user.planType === 'FREE') { router.replace('/pricing'); return; }
     loadData();
   }, [router]);
 
@@ -186,97 +188,126 @@ export default function PlatformAccountsPage() {
       )}
 
       {/* 插件安装引导 — 可折叠 */}
-      <div className="bg-gradient-to-r from-sky-50 to-indigo-50 rounded-lg border border-border overflow-hidden">
+      <div className="bg-card rounded-lg border border-border overflow-hidden">
         <button
           onClick={() => setShowGuide(!showGuide)}
-          className="w-full p-4 flex items-center justify-between gap-4 text-left hover:bg-muted/50 transition-colors"
+          className="w-full p-4 flex items-center justify-between gap-4 text-left hover:bg-muted/30 transition-colors"
         >
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-card shadow-sm flex items-center justify-center flex-shrink-0">
-              <Plug size={20} className="text-foreground" />
+            <div className="w-9 h-9 rounded-lg bg-muted border border-border flex items-center justify-center flex-shrink-0">
+              <Plug size={16} className="text-foreground" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-foreground">插件安装教程</h2>
+              <h2 className="text-sm font-semibold text-foreground">安装与使用指南</h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {extensionStatus.connected ? '插件已安装，点击查看教程' : '3 步完成：下载 → 安装到 Chrome → 粘贴配对码'}
+                {extensionStatus.connected ? '插件已配对，点击查看完整使用流程' : '⚠️ 发布前必须完成插件安装 — 点击展开查看'}
               </p>
             </div>
           </div>
-          <ChevronRight size={16} className={`text-muted-foreground transition-transform ${showGuide ? 'rotate-90' : ''}`} />
+          <ChevronRight size={15} className={`text-muted-foreground transition-transform flex-shrink-0 ${showGuide ? 'rotate-90' : ''}`} />
         </button>
 
         {showGuide && (
-          <div className="px-5 pb-5 space-y-3">
-            {/* 步骤 1 */}
-            <div className="bg-card/80 rounded-lg p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="w-6 h-6 rounded-full bg-foreground text-background text-xs flex items-center justify-center font-bold flex-shrink-0">1</span>
-                <span className="text-sm font-bold text-foreground">下载并解压插件</span>
+          <div className="border-t border-border px-4 pb-5 pt-4 space-y-3">
+
+            {/* 第一部分：安装 */}
+            <p className="text-xs font-semibold text-foreground uppercase tracking-wide text-muted-foreground">第一部分：安装插件（一次性操作）</p>
+
+            <div className="bg-muted/50 rounded-lg p-4 border border-border">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0">1</span>
+                <span className="text-sm font-semibold text-foreground">下载并解压插件</span>
               </div>
-              <div className="ml-8 space-y-1.5">
-                <p className="text-xs text-muted-foreground">点击右上角<strong>「下载插件」</strong>按钮，浏览器会下载一个 <code className="bg-muted/80 px-1.5 py-0.5 rounded text-[11px]">zhijiantong-extension.zip</code> 文件</p>
-                <p className="text-xs text-muted-foreground">找到下载的文件，<strong>右键 → 全部提取</strong>（或双击打开后拖出来），会得到一个名为 <code className="bg-muted/80 px-1.5 py-0.5 rounded text-[11px]">extension</code> 的文件夹</p>
-                <p className="text-[11px] text-muted-foreground">* 记住这个 extension 文件夹的位置，下一步要用到。放桌面也可以。</p>
+              <div className="ml-7 space-y-2">
+                <p className="text-xs text-muted-foreground">点击右上角 <strong className="text-foreground">「下载插件」</strong> 按钮，下载 <code className="bg-muted border border-border px-1.5 py-0.5 rounded text-[11px] font-mono">zhijiantong-extension.zip</code></p>
+                <p className="text-xs text-muted-foreground">找到下载的文件，<strong className="text-foreground">右键 → 全部提取</strong>，解压后得到 <code className="bg-muted border border-border px-1.5 py-0.5 rounded text-[11px] font-mono">zhijiantong-extension</code> 文件夹</p>
+                <p className="text-[11px] text-muted-foreground/60">记住这个文件夹的位置（放桌面即可），下一步需要选它。</p>
               </div>
             </div>
 
-            {/* 步骤 2 */}
-            <div className="bg-card/80 rounded-lg p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="w-6 h-6 rounded-full bg-foreground text-background text-xs flex items-center justify-center font-bold flex-shrink-0">2</span>
-                <span className="text-sm font-bold text-foreground">安装到 Chrome 浏览器</span>
+            <div className="bg-muted/50 rounded-lg p-4 border border-border">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0">2</span>
+                <span className="text-sm font-semibold text-foreground">加载到 Chrome</span>
               </div>
-              <div className="ml-8 space-y-2">
+              <div className="ml-7 space-y-2">
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">2.1</span>
-                  <p className="text-xs text-muted-foreground">
-                    在 Chrome 地址栏输入 <code className="bg-muted/80 px-1.5 py-0.5 rounded text-[11px] select-all cursor-pointer">chrome://extensions</code> 然后按回车
-                  </p>
+                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">①</span>
+                  <p className="text-xs text-muted-foreground">Chrome 地址栏输入 <code className="bg-muted border border-border px-1.5 py-0.5 rounded text-[11px] font-mono">chrome://extensions</code> 回车</p>
                 </div>
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">2.2</span>
-                  <p className="text-xs text-muted-foreground">
-                    找到页面<strong>右上角</strong>的<strong>「开发者模式」</strong>开关，<strong>打开它</strong>（变蓝色）
-                  </p>
+                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">②</span>
+                  <p className="text-xs text-muted-foreground">右上角打开 <strong className="text-foreground">「开发者模式」</strong> 开关（变蓝）</p>
                 </div>
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">2.3</span>
-                  <p className="text-xs text-muted-foreground">
-                    页面会出现三个按钮，点击<strong>「加载已解压的扩展程序」</strong>
-                  </p>
+                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">③</span>
+                  <p className="text-xs text-muted-foreground">点击 <strong className="text-foreground">「加载已解压的扩展程序」</strong>，选择第 1 步解压出来的 <strong className="text-foreground">zhijiantong-extension</strong> 文件夹</p>
                 </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">2.4</span>
-                  <p className="text-xs text-muted-foreground">
-                    在弹出的文件夹选择框中，选中第 1 步解压出来的 <strong>extension</strong> 文件夹，点<strong>「选择文件夹」</strong>
-                  </p>
-                </div>
-                <p className="text-[11px] text-emerald-600 bg-emerald-500/10 rounded px-2 py-1.5">安装成功后，Chrome 右上角工具栏会出现智荐通插件图标</p>
+                <p className="text-[11px] text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded px-2.5 py-1.5 mt-1">✓ Chrome 右上角出现智荐通图标即安装成功</p>
               </div>
             </div>
 
-            {/* 步骤 3 */}
-            <div className="bg-card/80 rounded-lg p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="w-6 h-6 rounded-full bg-foreground text-background text-xs flex items-center justify-center font-bold flex-shrink-0">3</span>
-                <span className="text-sm font-bold text-foreground">配对连接</span>
+            <div className="bg-muted/50 rounded-lg p-4 border border-border">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0">3</span>
+                <span className="text-sm font-semibold text-foreground">配对连接（绑定你的账号）</span>
               </div>
-              <div className="ml-8 space-y-2">
+              <div className="ml-7 space-y-2">
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">3.1</span>
-                  <p className="text-xs text-muted-foreground">在本页面下方点击<strong>「生成配对 Token」</strong>按钮，复制生成的 Token</p>
+                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">①</span>
+                  <p className="text-xs text-muted-foreground">点击本页面右上角的 <strong className="text-foreground">「生成配对码」</strong> 按钮，复制生成的配对码</p>
                 </div>
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">3.2</span>
-                  <p className="text-xs text-muted-foreground">点击 Chrome 右上角的 <strong>智荐通插件图标</strong>，打开插件弹窗</p>
+                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">②</span>
+                  <p className="text-xs text-muted-foreground">点击 Chrome 右上角 <strong className="text-foreground">智荐通图标</strong> 打开插件弹窗</p>
                 </div>
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-foreground font-bold mt-0.5 flex-shrink-0">3.3</span>
-                  <p className="text-xs text-muted-foreground">将 Token 粘贴到弹窗中的<strong>「配对 Token」</strong>输入框，点<strong>「保存配置」</strong></p>
+                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">③</span>
+                  <p className="text-xs text-muted-foreground">填入 <strong className="text-foreground">API 地址</strong>（服务器地址）和刚才复制的 <strong className="text-foreground">配对码</strong>，点「保存配置」</p>
                 </div>
-                <p className="text-[11px] text-emerald-600 bg-emerald-500/10 rounded px-2 py-1.5">弹窗显示「已连接」即配对成功，本页面也会同步更新状态</p>
+                <p className="text-[11px] text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded px-2.5 py-1.5 mt-1">✓ 插件弹窗显示「已连接」即配对成功</p>
               </div>
             </div>
+
+            {/* 第二部分：发布流程 */}
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground pt-2">第二部分：发布文章流程</p>
+
+            <div className="bg-muted/50 rounded-lg p-4 border border-border space-y-3">
+              <div className="flex items-start gap-3">
+                <span className="w-5 h-5 rounded-full bg-indigo-500 text-white text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">1</span>
+                <div>
+                  <p className="text-xs font-medium text-foreground">在「发布管理」页创建任务</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">选择要发布的文章，勾选目标平台（可多选），点击「一键自动发布」或「半自动发布」</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <span className="w-5 h-5 rounded-full bg-indigo-500 text-white text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">2</span>
+                <div>
+                  <p className="text-xs font-medium text-foreground">在插件弹窗中执行任务</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">点击 Chrome 右上角智荐通图标，在弹窗中点「刷新任务」，看到任务后点「执行发布」</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <span className="w-5 h-5 rounded-full bg-indigo-500 text-white text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">3</span>
+                <div>
+                  <p className="text-xs font-medium text-foreground">按提示完成发布（以知乎为例）</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">插件自动打开平台编辑页，右下角出现提示：</p>
+                  <div className="mt-1.5 space-y-1">
+                    <p className="text-[11px] text-muted-foreground bg-muted rounded px-2.5 py-1.5">📋 <strong>标题已复制</strong> → 点击知乎标题输入框 → Ctrl+V 粘贴</p>
+                    <p className="text-[11px] text-muted-foreground bg-muted rounded px-2.5 py-1.5">📋 <strong>点击正文区域</strong> → 正文自动切入剪贴板 → Ctrl+V 粘贴</p>
+                    <p className="text-[11px] text-muted-foreground bg-muted rounded px-2.5 py-1.5">✅ 内容粘贴完毕后，点平台的<strong>「发布」</strong>按钮完成发布</p>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <span className="w-5 h-5 rounded-full bg-emerald-500 text-white text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">4</span>
+                <div>
+                  <p className="text-xs font-medium text-foreground">回到「发布管理」确认结果</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">在发布记录中找到对应任务，点「确认已发布」并填写文章链接，任务状态变为「已发布」</p>
+                </div>
+              </div>
+            </div>
+
           </div>
         )}
       </div>
@@ -314,14 +345,14 @@ export default function PlatformAccountsPage() {
               onClick={handleGenerateToken}
               className="px-4 py-2 text-xs bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors flex items-center gap-1"
             >
-              {extensionStatus.connected ? '查看 Token' : '生成配对 Token'}
+              {extensionStatus.connected ? '查看配对码' : '生成配对码'}
             </button>
           </div>
         </div>
 
         {showTokenSection && extensionToken && (
           <div className="mt-4 p-4 bg-muted rounded-lg border border-border space-y-3">
-            <p className="text-xs text-muted-foreground">将此 Token 粘贴到浏览器插件弹窗的「配对 Token」输入框中：</p>
+            <p className="text-xs text-muted-foreground">将此配对码粘贴到浏览器插件弹窗的「配对码」输入框中：</p>
             <div className="flex items-center gap-2">
               <code className="flex-1 text-xs bg-card border border-border rounded px-3 py-2 font-mono break-all select-all">{extensionToken}</code>
               <button onClick={handleCopyToken} className="flex-shrink-0 px-3 py-2 text-xs bg-muted/50 rounded hover:bg-gray-300 transition-colors flex items-center gap-1">
