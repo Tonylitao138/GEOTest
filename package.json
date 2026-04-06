@@ -14,9 +14,15 @@
     "db:studio": "pnpm --filter @geo/api db:studio"
   },
   "devDependencies": {
-    "turbo": "^2.8.11"
+    "turbo": "^2.8.20"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["@prisma/engines", "@prisma/client", "esbuild", "prisma", "sharp"]
+    "onlyBuiltDependencies": [
+      "@prisma/engines",
+      "@prisma/client",
+      "esbuild",
+      "prisma",
+      "sharp"
+    ]
   }
 }

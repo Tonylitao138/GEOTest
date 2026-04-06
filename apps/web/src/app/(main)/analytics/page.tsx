@@ -342,7 +342,7 @@ function StatCard({ icon, iconColor, value, label, sub }: { icon: React.ReactNod
   );
 }
 
-function FunnelBar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
+function FunnelBar({ label, value, max, color, textColor }: { label: string; value: number; max: number; color: string; textColor?: string }) {
   const pct = max > 0 ? (value / max) * 100 : 0;
   return (
     <div className="flex items-center gap-3">

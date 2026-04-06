@@ -41,6 +41,7 @@ healthRoutes.get('/', async (c) => {
     data: {
       status: overall,
       timestamp: new Date().toISOString(),
+      release: process.env.APP_RELEASE || 'unknown',
       version: process.env.npm_package_version || '1.0.0',
       uptime: Math.floor(process.uptime()),
       ...checks,

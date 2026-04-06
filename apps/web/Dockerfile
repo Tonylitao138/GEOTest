@@ -13,13 +13,14 @@ RUN pnpm install --frozen-lockfile
 FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
-COPY --from=deps /app/packages/shared/node_modules ./packages/shared/node_modules
+# shared 的依赖提升到根 node_modules，目录可能不存在，先创建空目录再按需复制
+RUN mkdir -p ./packages/shared/node_modules
+COPY --from=deps /app/packages/shared ./packages/shared
 COPY . .
 
 ARG API_URL=http://api:3001
 ENV NEXT_PUBLIC_API_URL=${API_URL}
 
-RUN pnpm --filter @geo/shared build
 RUN pnpm --filter @geo/web build
 
 # 生产镜像（Next.js standalone）

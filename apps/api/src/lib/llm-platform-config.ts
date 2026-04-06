@@ -2,6 +2,7 @@
  * 平台级 LLM 配置：API Key、开关、模型列表由超级管理员在后台配置，费用由开发者承担。
  * 从 SystemConfig 表读取，无则回退到环境变量。
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { decrypt } from './crypto';
 import { PROVIDER_NAMES, PROVIDER_META } from './llm-provider-meta';
@@ -26,6 +27,32 @@ export interface PlatformLlmConfigResult {
   hasKey: Set<string>;
 }
 
+type ProviderConfig = {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  enabled?: boolean;
+  customModels?: unknown;
+};
+
+type ProviderModels = { id: string; name: string; desc: string }[];
+type ApiKeySource = 'db' | 'env' | 'none';
+type PlatformLlmProviderDisplay = {
+  name: string;
+  label: string;
+  website: string;
+  modelsDoc: string;
+  defaultModel: string;
+  defaultBaseUrl: string;
+  models: ProviderModels;
+  configured: boolean;
+  enabled: boolean;
+  customModel: string;
+  customBaseUrl: string;
+  hasApiKey: boolean;
+  apiKeySource: ApiKeySource;
+};
+
 /**
  * 从 SystemConfig 或环境变量加载平台 LLM 配置，并写入 process.env，供 callLLM 使用。
  * 返回已配置且启用的 provider 列表。
@@ -34,7 +61,7 @@ export async function applyPlatformLlmConfig(): Promise<PlatformLlmConfigResult>
   const hasKey = new Set<string>();
   const disabled = new Set<string>();
 
-  let raw: { preferredProvider?: string; providers?: Record<string, { apiKey?: string; baseUrl?: string; model?: string; enabled?: boolean; customModels?: any }> } = {};
+  let raw: { preferredProvider?: string; providers?: Record<string, ProviderConfig> } = {};
 
   try {
     const row = await prisma.systemConfig.findUnique({ where: { key: CONFIG_KEY }, select: { value: true } });
@@ -83,23 +110,9 @@ export async function applyPlatformLlmConfig(): Promise<PlatformLlmConfigResult>
  */
 export async function getPlatformLlmConfigForDisplay(): Promise<{
   preferredProvider: string | null;
-  providers: Array<{
-    name: string;
-    label: string;
-    website: string;
-    modelsDoc: string;
-    defaultModel: string;
-    defaultBaseUrl: string;
-    models: { id: string; name: string; desc: string }[];
-    configured: boolean;
-    enabled: boolean;
-    customModel: string;
-    customBaseUrl: string;
-    hasApiKey: boolean;
-    apiKeySource: 'db' | 'env' | 'none';
-  }>;
+  providers: PlatformLlmProviderDisplay[];
 }> {
-  let raw: { preferredProvider?: string; providers?: Record<string, { apiKey?: string; baseUrl?: string; model?: string; enabled?: boolean; customModels?: any }> } = {};
+  let raw: { preferredProvider?: string; providers?: Record<string, ProviderConfig>; customModels?: Record<string, ProviderModels> } = {};
 
   try {
     const row = await prisma.systemConfig.findUnique({ where: { key: CONFIG_KEY }, select: { value: true } });
@@ -107,15 +120,16 @@ export async function getPlatformLlmConfigForDisplay(): Promise<{
   } catch {}
 
   const configs = raw.providers || {};
-  const customModels = (raw as any).customModels || {};
+  const customModels = raw.customModels || {};
 
-  const providerList = PROVIDER_NAMES.map((name) => {
+  const providerList: PlatformLlmProviderDisplay[] = PROVIDER_NAMES.map((name) => {
     const meta = PROVIDER_META[name];
     const saved = configs[name] || {};
     const envKey = providerKeyEnvMap[name];
     const envKeyVal = process.env[envKey];
     const hasKey = !!(saved.apiKey || envKeyVal);
-    const models = customModels[name] || meta.models;
+    const models: ProviderModels = customModels[name] || meta.models;
+    const apiKeySource: ApiKeySource = saved.apiKey ? 'db' : envKeyVal ? 'env' : 'none';
 
     return {
       name,
@@ -130,7 +144,7 @@ export async function getPlatformLlmConfigForDisplay(): Promise<{
       customModel: saved.model || '',
       customBaseUrl: saved.baseUrl || '',
       hasApiKey: hasKey,
-      apiKeySource: saved.apiKey ? 'db' : envKeyVal ? 'env' : 'none',
+      apiKeySource,
     };
   });
 
@@ -158,8 +172,8 @@ export async function savePlatformLlmConfig(
   const next = await updater(current);
   await prisma.systemConfig.upsert({
     where: { key: CONFIG_KEY },
-    create: { key: CONFIG_KEY, value: next },
-    update: { value: next },
+    create: { key: CONFIG_KEY, value: next as Prisma.InputJsonValue },
+    update: { value: next as Prisma.InputJsonValue },
   });
 }
 

@@ -25,7 +25,7 @@ async function tryRefreshToken(): Promise<boolean> {
     } catch {
       return false;
     }
-    if (json.success && json.data) {
+    if (json.success && json.data?.accessToken && json.data?.refreshToken) {
       localStorage.setItem('accessToken', json.data.accessToken);
       localStorage.setItem('refreshToken', json.data.refreshToken);
       if (json.data.user) localStorage.setItem('user', JSON.stringify(json.data.user));

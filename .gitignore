@@ -8,3 +8,10 @@ dist/
 .turbo/
 .DS_Store
 coverage/
+*.tar.gz
+docker/.env
+docker/.env.*
+!docker/.env.prod.example
+!docker/.env.production
+packages/shared/.turbo/
+apps/**/.turbo/
