@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -138,7 +138,7 @@ const COMPARE_ROWS: { group?: string; label: string; values: [string | boolean, 
   {                   label: '白标定制',   values: [false, false, false, true] },
 ];
 
-export default function AccountPage() {
+function AccountPageInner() {
   const searchParams = useSearchParams();
   const [subData, setSubData] = useState<SubscriptionData | null>(null);
   const [boosters, setBoosters] = useState<BoosterPack[]>([]);
@@ -802,5 +802,13 @@ export default function AccountPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AccountPage() {
+  return (
+    <Suspense>
+      <AccountPageInner />
+    </Suspense>
   );
 }

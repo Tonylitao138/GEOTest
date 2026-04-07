@@ -1,9 +1,14 @@
 'use client';
 
+import { Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import LoginModal from '@/components/LoginModal';
 
 export default function LoginPage() {
   const router = useRouter();
-  return <LoginModal onClose={() => router.replace('/')} />;
+  return (
+    <Suspense>
+      <LoginModal onClose={() => router.replace('/')} />
+    </Suspense>
+  );
 }

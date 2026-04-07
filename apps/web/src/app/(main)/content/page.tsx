@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
@@ -26,7 +26,7 @@ interface ContentItem {
   createdAt: string;
 }
 
-export default function ContentPage() {
+function ContentPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const topicId = searchParams.get('topicId');
@@ -361,5 +361,13 @@ export default function ContentPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function ContentPage() {
+  return (
+    <Suspense>
+      <ContentPageInner />
+    </Suspense>
   );
 }
