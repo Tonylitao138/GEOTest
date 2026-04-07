@@ -12,6 +12,6 @@ coverage/
 docker/.env
 docker/.env.*
 !docker/.env.prod.example
-!docker/.env.production
 packages/shared/.turbo/
 apps/**/.turbo/
+apps/extension/zhijiantong-extension-v*.zip

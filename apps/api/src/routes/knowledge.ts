@@ -45,13 +45,20 @@ knowledgeRoutes.post('/upload', requireRole('OWNER', 'OPERATOR'), async (c) => {
     return c.json({ success: false, error: { code: '1001', message: '请上传文件' } }, 400);
   }
 
-  const allowed = ['application/pdf', 'text/markdown', 'text/plain',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-  if (!allowed.includes(file.type) && !file.name.endsWith('.md')) {
-    return c.json({ success: false, error: { code: '1001', message: '仅支持 PDF/Word/Markdown 文件' } }, 400);
+  const BINARY_MIMES = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
+  const isBinary = BINARY_MIMES.includes(file.type) || file.name.endsWith('.pdf') || file.name.endsWith('.docx');
+  if (isBinary) {
+    return c.json({
+      success: false,
+      error: { code: '1001', message: 'PDF/Word 文件暂不支持自动解析，请将内容转为 Markdown 或纯文本后上传' },
+    }, 400);
   }
 
-  // 存储配额检查（用文件大小估算写入字节数）
+  const allowed = ['text/markdown', 'text/plain'];
+  if (!allowed.includes(file.type) && !file.name.endsWith('.md') && !file.name.endsWith('.txt')) {
+    return c.json({ success: false, error: { code: '1001', message: '仅支持 Markdown (.md) 或纯文本 (.txt) 文件' } }, 400);
+  }
+
   const storageCheck = await checkStorageQuota(user.userId, user.planType, user.companyId, file.size);
   if (!storageCheck.allowed) {
     return c.json({
@@ -63,10 +70,8 @@ knowledgeRoutes.post('/upload', requireRole('OWNER', 'OPERATOR'), async (c) => {
     }, 403);
   }
 
+  const sourceType = 'markdown';
   const text = await file.text();
-  const sourceType = file.name.endsWith('.pdf') ? 'pdf'
-    : file.name.endsWith('.docx') ? 'word'
-    : 'markdown';
 
   const doc = await prisma.knowledgeDoc.create({
     data: {

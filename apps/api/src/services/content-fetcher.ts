@@ -36,6 +36,7 @@ export interface FetchedContent {
   headings: HeadingNode[];
   wordCount: number;
   url?: string;
+  schemaOrg?: Record<string, any>;
 }
 
 export interface HeadingNode {
@@ -48,15 +49,42 @@ export interface HeadingNode {
  * 从 URL 抓取页面并提取标题+正文，超时 15s
  */
 export async function fetchFromUrl(url: string): Promise<FetchedContent> {
-  // 检查已知强反爬平台，提前给出友好提示
   try {
-    const host = new URL(url).hostname;
-    const platformName = ANTI_CRAWL_HOSTS[host];
+    const parsed = new URL(url);
+
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('仅支持 http/https 协议');
+    }
+
+    const hostname = parsed.hostname;
+
+    // SSRF 防护：拒绝内网/元数据地址
+    const BLOCKED_PATTERNS = [
+      /^localhost$/i,
+      /^127\./,
+      /^10\./,
+      /^172\.(1[6-9]|2\d|3[01])\./,
+      /^192\.168\./,
+      /^169\.254\./,
+      /^0\./,
+      /^100\.(6[4-9]|[7-9]\d|1[0-2]\d)\./,
+      /^metadata\.google\.internal$/i,
+      /^\[?::1\]?$/,
+      /^\[?::ffff:127\./i,
+      /^\[?::ffff:10\./i,
+      /^\[?::ffff:192\.168\./i,
+      /^\[?fe80:/i,
+    ];
+    if (BLOCKED_PATTERNS.some((p) => p.test(hostname))) {
+      throw new Error('不允许访问内网地址');
+    }
+
+    const platformName = ANTI_CRAWL_HOSTS[hostname];
     if (platformName) {
       throw new Error(`${platformName}禁止服务器直接抓取，请将文章内容复制后使用「文本分析」功能`);
     }
   } catch (e: any) {
-    if (e.message.includes('禁止')) throw e;
+    if (e.message.includes('禁止') || e.message.includes('不允许') || e.message.includes('仅支持')) throw e;
     throw new Error('URL 格式无效，请输入完整的网址（包含 http:// 或 https://）');
   }
 
@@ -130,7 +158,9 @@ export function extractFromHtml(html: string, url?: string): FetchedContent {
   const text = htmlToText(workHtml);
   const wordCount = text.replace(/\s+/g, '').length;
 
-  return { title, text, headings, wordCount, url };
+  const schemaOrg = extractJsonLd(html);
+
+  return { title, text, headings, wordCount, url, schemaOrg };
 }
 
 /**
@@ -147,6 +177,19 @@ export function extractHeadingsFromMarkdown(md: string): HeadingNode[] {
 }
 
 // ===== 内部工具 =====
+
+function extractJsonLd(html: string): Record<string, any> | undefined {
+  const re = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    try {
+      const data = JSON.parse(m[1]);
+      const item = Array.isArray(data) ? data[0] : data;
+      if (item?.['@type']) return item;
+    } catch { /* skip malformed */ }
+  }
+  return undefined;
+}
 
 function extractHeadings(html: string): HeadingNode[] {
   const flat: { level: number; text: string }[] = [];

@@ -6,6 +6,27 @@ import { fetchFromUrl, extractHeadingsFromMarkdown } from '../services/content-f
 import { analyzeContent } from '../services/quality-checker';
 import { recordUsage, checkQuota } from '../lib/quota';
 
+/**
+ * 从文本中提取高频中文词组作为推断关键词（无 topic 时的降级方案）。
+ * 提取 2-6 字高频中文短语，按出现次数排序取 Top 3。
+ */
+function inferTopicKeywords(text: string, title: string): { keywords: { main: string[] } } {
+  const combined = title + ' ' + text.slice(0, 2000);
+  const phrases = combined.match(/[\u4e00-\u9fa5]{2,6}/g) || [];
+  const freq = new Map<string, number>();
+  for (const p of phrases) {
+    if (p.length < 2) continue;
+    freq.set(p, (freq.get(p) || 0) + 1);
+  }
+  const stopWords = new Set(['我们', '他们', '可以', '没有', '这个', '那个', '因为', '所以', '但是', '如果', '已经', '需要', '进行', '通过', '使用', '包括', '以及', '或者', '其中', '目前', '同时', '不同', '相关', '对于']);
+  const sorted = [...freq.entries()]
+    .filter(([w]) => !stopWords.has(w) && w.length >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([w]) => w);
+  return { keywords: { main: sorted } };
+}
+
 export const geoAnalyzeRoutes = new Hono();
 
 geoAnalyzeRoutes.use('*', requireAuth);
@@ -54,6 +75,7 @@ geoAnalyzeRoutes.post(
     let title: string;
     let headings: any[] = [];
     let sourceUrl: string | undefined;
+    let schemaOrg: any = null;
 
     if (body.url) {
       try {
@@ -62,6 +84,7 @@ geoAnalyzeRoutes.post(
         title = body.title || fetched.title;
         headings = fetched.headings;
         sourceUrl = body.url;
+        schemaOrg = fetched.schemaOrg || null;
       } catch (err: any) {
         return c.json({
           success: false,
@@ -74,7 +97,8 @@ geoAnalyzeRoutes.post(
       headings = extractHeadingsFromMarkdown(text);
     }
 
-    const result = analyzeContent(text, title, null, null);
+    const inferredTopic = inferTopicKeywords(text, title);
+    const result = analyzeContent(text, title, inferredTopic, schemaOrg);
 
     // 按套餐决定返回字段
     const showDetail = hasFeature(planType, FeatureFlag.GEO_SCORE_DETAIL);

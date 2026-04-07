@@ -19,7 +19,7 @@ indexingRoutes.post('/verify', requireRole('OWNER', 'OPERATOR'), async (c) => {
     where: { id: publicationId },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '发布记录不存在' } }, 404);
   }
 
@@ -46,7 +46,7 @@ indexingRoutes.get('/:publicationId', async (c) => {
     where: { id: publicationId },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '发布记录不存在' } }, 404);
   }
 

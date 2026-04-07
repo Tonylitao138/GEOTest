@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { generateContent } from '../services/content-generator';
 import { checkQuality } from '../services/quality-checker';
+import { checkQuota, recordUsage } from '../lib/quota';
 
 export const pipelineRoutes = new Hono();
 
@@ -21,6 +22,24 @@ const runSchema = z.object({
 pipelineRoutes.post('/run', requireRole('OWNER', 'OPERATOR'), zValidator('json', runSchema), async (c) => {
   const user = c.get('user');
   const body = c.req.valid('json');
+
+  const topics = await prisma.topic.findMany({
+    where: { id: { in: body.topicIds } },
+    include: { product: { select: { companyId: true } } },
+  });
+  const invalid = topics.filter((t) => t.product.companyId !== user.companyId);
+  if (invalid.length > 0 || topics.length !== body.topicIds.length) {
+    return c.json({ success: false, error: { code: '1002', message: '部分选题不存在或无权操作' } }, 403);
+  }
+
+  const ownerId = user.parentId || user.userId;
+  const quotaResult = await checkQuota(ownerId, user.planType, 'ARTICLE_GENERATE', body.topicIds.length);
+  if (!quotaResult.allowed) {
+    const msg = quotaResult.limit === 0
+      ? '当前套餐不支持此功能'
+      : `配额不足，剩余 ${quotaResult.remaining}，需要 ${body.topicIds.length}`;
+    return c.json({ success: false, error: { code: '4003', message: msg } }, 403);
+  }
 
   const steps = [
     { step: 'generate', status: 'pending' },
@@ -72,7 +91,9 @@ async function executePipeline(
     // Step 1: Generate
     await updateStep(pipelineId, 'generate', 'processing');
 
+    const userInfo = await prisma.user.findUnique({ where: { id: userId }, select: { parentId: true, planType: true } });
     for (const topicId of opts.topicIds) {
+      if (userInfo) await recordUsage(userInfo.parentId || userId, userInfo.planType, 'ARTICLE_GENERATE');
       const job = await prisma.job.create({
         data: { type: 'content_generate', userId, input: { topicId }, status: 'PENDING' },
       });
@@ -137,6 +158,7 @@ async function executePipeline(
       data: { status: 'COMPLETED' },
     });
   } catch (err: any) {
+    console.error(`[Pipeline ${pipelineId}] failed:`, err?.message || err);
     await prisma.pipeline.update({
       where: { id: pipelineId },
       data: { status: 'FAILED' },

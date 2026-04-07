@@ -68,6 +68,8 @@ export default function GalleryPage() {
       if (json.success) {
         setFeedback(`成功上传 ${json.data.length} 张图片`);
         await loadGallery();
+      } else {
+        setFeedback('上传失败：' + (json.error?.message || '未知错误'));
       }
     } catch (err: any) {
       setFeedback('上传失败：' + err.message);
@@ -137,7 +139,9 @@ export default function GalleryPage() {
       </div>
 
       {feedback && (
-        <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-600">
+        <div className={`flex items-center gap-2 p-3 rounded-lg text-sm ${
+          feedback.startsWith('上传失败') ? 'bg-red-500/10 border border-red-500/20 text-red-600' : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-600'
+        }`}>
           <CheckCircle size={14} /> {feedback}
         </div>
       )}

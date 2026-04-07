@@ -230,7 +230,7 @@ export default function GuidePage() {
           插件发布详细说明
         </h2>
         <p className="text-xs text-muted-foreground mb-5">
-          平台发布通过「直见通」浏览器插件在你的本地 Chrome 中完成，账号密码不经过任何服务器，从根本上消除平台封号风险。
+          平台发布通过浏览器插件在你的本地浏览器中完成（支持 Chrome、Edge、360、QQ 等），账号密码不经过任何服务器，从根本上消除平台封号风险。
         </p>
 
         {/* 为什么用插件 */}
@@ -243,104 +243,55 @@ export default function GuidePage() {
           </div>
         </div>
 
-        {/* 第一部分：安装插件 */}
-        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">第一部分：安装插件（一次性操作）</h3>
-        <div className="space-y-3 mb-6">
-
-          <div className="border border-border rounded-lg p-4 bg-card">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0">1</span>
-              <span className="text-sm font-semibold text-foreground">下载并解压插件</span>
-            </div>
-            <div className="ml-7 space-y-2 text-xs text-muted-foreground">
-              <p>进入左侧菜单 → <strong className="text-foreground">发布分发 → 平台账号</strong>，点击右上角 <strong className="text-foreground">「下载插件」</strong> 按钮，下载 <code className="bg-muted border border-border px-1.5 py-0.5 rounded font-mono text-[11px]">zhijiantong-extension.zip</code></p>
-              <p>找到下载的压缩包，<strong className="text-foreground">右键 → 全部提取</strong>，解压得到 <code className="bg-muted border border-border px-1.5 py-0.5 rounded font-mono text-[11px]">zhijiantong-extension</code> 文件夹（放桌面即可）</p>
+        {/* 安装插件 */}
+        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">安装插件（仅需一次）</h3>
+        <div className="border border-border rounded-lg p-4 bg-card space-y-4 mb-6">
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">1</span>
+            <p className="text-xs text-muted-foreground">进入左侧菜单 → <strong className="text-foreground">发布分发 → 平台账号</strong>，点击右上角 <strong className="text-foreground">「下载插件」</strong>，得到一个 zip 压缩包</p>
+          </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">2</span>
+            <p className="text-xs text-muted-foreground"><strong className="text-foreground">解压</strong>这个压缩包（右键 → 全部提取），放在任意位置，记住文件夹在哪</p>
+          </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">3</span>
+            <div className="text-xs text-muted-foreground">
+              <p>打开浏览器的<strong className="text-foreground">扩展管理页</strong>：</p>
+              <p className="mt-1">Chrome / Edge → 地址栏输入 <code className="bg-muted border border-border px-1.5 py-0.5 rounded font-mono text-[11px]">chrome://extensions</code> 回车</p>
+              <p>360 / QQ 浏览器 → 点右上角菜单 → 找到「扩展中心」</p>
             </div>
           </div>
-
-          <div className="border border-border rounded-lg p-4 bg-card">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0">2</span>
-              <span className="text-sm font-semibold text-foreground">加载到 Chrome</span>
-            </div>
-            <div className="ml-7 space-y-2">
-              {[
-                { s: '①', t: <>Chrome 地址栏输入 <code className="bg-muted border border-border px-1.5 py-0.5 rounded font-mono text-[11px]">chrome://extensions</code> 回车</> },
-                { s: '②', t: <>右上角打开 <strong className="text-foreground">「开发者模式」</strong> 开关（变蓝）</> },
-                { s: '③', t: <>点击 <strong className="text-foreground">「加载已解压的扩展程序」</strong>，选择第 1 步解压出来的 <strong className="text-foreground">zhijiantong-extension</strong> 文件夹</> },
-              ].map(({ s, t }, i) => (
-                <div key={i} className="flex items-start gap-2">
-                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">{s}</span>
-                  <p className="text-xs text-muted-foreground">{t}</p>
-                </div>
-              ))}
-              <p className="text-[11px] text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded px-2.5 py-1.5 mt-1">✓ Chrome 右上角出现智荐通图标即安装成功</p>
-            </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">4</span>
+            <p className="text-xs text-muted-foreground">打开页面右上角的 <strong className="text-foreground">「开发者模式」</strong> 开关</p>
           </div>
-
-          <div className="border border-border rounded-lg p-4 bg-card">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0">3</span>
-              <span className="text-sm font-semibold text-foreground">配对连接（绑定账号）</span>
-            </div>
-            <div className="ml-7 space-y-2">
-              {[
-                { s: '①', t: <>进入 <strong className="text-foreground">平台账号</strong> 页，点右上角 <strong className="text-foreground">「生成配对码」</strong>，复制弹出的配对码</> },
-                { s: '②', t: <>点击 Chrome 右上角 <strong className="text-foreground">智荐通图标</strong> 打开插件弹窗</> },
-                { s: '③', t: <>填入 <strong className="text-foreground">API 地址</strong>（服务器地址）和刚复制的 <strong className="text-foreground">配对码</strong>，点「保存配置」</> },
-              ].map(({ s, t }, i) => (
-                <div key={i} className="flex items-start gap-2">
-                  <span className="text-[11px] text-muted-foreground font-bold mt-0.5 w-5 flex-shrink-0">{s}</span>
-                  <p className="text-xs text-muted-foreground">{t}</p>
-                </div>
-              ))}
-              <p className="text-[11px] text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded px-2.5 py-1.5 mt-1">✓ 插件弹窗显示「已连接」即配对成功，之后发布任务自动同步到插件</p>
-            </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">5</span>
+            <p className="text-xs text-muted-foreground">点击 <strong className="text-foreground">「加载已解压的扩展程序」</strong>，选择第 2 步解压出来的文件夹</p>
           </div>
-
+          <p className="text-[11px] text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded px-2.5 py-1.5">✓ 浏览器右上角出现智荐通图标 → 回到本站「平台账号」页面 → 自动完成配对，无需任何配置</p>
         </div>
 
-        {/* 第二部分：发布流程 */}
-        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">第二部分：发布文章流程</h3>
+        {/* 发布流程 */}
+        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">如何发布文章</h3>
         <div className="border border-border rounded-lg p-4 bg-card space-y-4">
-          {[
-            {
-              num: '1', color: 'bg-foreground text-background',
-              title: '在「发布管理」创建任务',
-              desc: '左侧菜单 → 发布分发 → 发布管理，选择要发布的文章，勾选目标平台（可多选），点击「一键自动发布」或「半自动发布」',
-            },
-            {
-              num: '2', color: 'bg-foreground text-background',
-              title: '在插件弹窗中执行任务',
-              desc: '点击 Chrome 右上角智荐通图标，在弹窗中点「刷新任务」，看到任务后点「执行发布」',
-            },
-            {
-              num: '3', color: 'bg-foreground text-background',
-              title: '按提示完成发布（以知乎为例）',
-              desc: null,
-              extra: (
-                <div className="space-y-1 mt-1.5">
-                  <p className="text-[11px] text-muted-foreground bg-muted rounded px-2.5 py-1.5">📋 <strong className="text-foreground">标题已复制</strong> → 点击知乎标题输入框 → Ctrl+V 粘贴</p>
-                  <p className="text-[11px] text-muted-foreground bg-muted rounded px-2.5 py-1.5">📋 <strong className="text-foreground">点击正文区域</strong> → 正文自动切入剪贴板 → Ctrl+V 粘贴</p>
-                  <p className="text-[11px] text-muted-foreground bg-muted rounded px-2.5 py-1.5">✅ 内容粘贴完毕后，点平台的 <strong className="text-foreground">「发布」</strong> 按钮完成发布</p>
-                </div>
-              ),
-            },
-            {
-              num: '4', color: 'bg-emerald-500 text-white',
-              title: '回到「发布管理」确认结果',
-              desc: '在发布记录中找到对应任务，点「确认已发布」并填写文章链接，任务状态变为「已发布」，数据同步到看板',
-            },
-          ].map(({ num, color, title, desc, extra }) => (
-            <div key={num} className="flex items-start gap-3">
-              <span className={`w-5 h-5 rounded-full ${color} text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5`}>{num}</span>
-              <div>
-                <p className="text-xs font-medium text-foreground">{title}</p>
-                {desc && <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>}
-                {extra}
-              </div>
-            </div>
-          ))}
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">1</span>
+            <p className="text-xs text-muted-foreground">进入 <strong className="text-foreground">「发布管理」</strong> 页，选择文章和平台，点击发布</p>
+          </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">2</span>
+            <p className="text-xs text-muted-foreground">点浏览器右上角 <strong className="text-foreground">智荐通图标</strong>，在弹窗中点「执行发布」</p>
+          </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-foreground text-background text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">3</span>
+            <p className="text-xs text-muted-foreground">插件自动打开平台编辑页并填入内容，按提示完成发布即可</p>
+          </div>
+          <div className="flex items-start gap-3">
+            <span className="w-5 h-5 rounded-full bg-emerald-500 text-white text-[11px] flex items-center justify-center font-bold flex-shrink-0 mt-0.5">4</span>
+            <p className="text-xs text-muted-foreground">回到「发布管理」点 <strong className="text-foreground">「确认已发布」</strong>，填写文章链接</p>
+          </div>
         </div>
 
         {/* 平台登录说明 */}
@@ -350,7 +301,7 @@ export default function GuidePage() {
             <span className="text-sm font-semibold text-foreground">发布前：在浏览器中登录各平台账号</span>
           </div>
           <p className="text-xs text-muted-foreground ml-6">
-            插件执行发布前，需要在同一个 Chrome 浏览器中已登录目标平台（如知乎、搜狐等）。
+            插件执行发布前，需要在同一个浏览器中已登录目标平台（如知乎、搜狐等）。
             在 <strong className="text-foreground">平台账号</strong> 页可以看到各平台的登录状态；若显示「等待确认」，需先在浏览器打开对应平台并完成登录，插件会自动检测到已登录状态。
           </p>
         </div>

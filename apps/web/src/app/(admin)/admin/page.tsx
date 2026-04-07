@@ -32,6 +32,7 @@ export default function AdminDashboard() {
   const [userTrend, setUserTrend] = useState<TrendItem[]>([]);
   const [revTrend, setRevTrend] = useState<RevTrendItem[]>([]);
   const [paidOnly, setPaidOnly] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const fetchData = useCallback(() => {
     Promise.all([
@@ -42,11 +43,18 @@ export default function AdminDashboard() {
       setStats(s);
       setUserTrend(ut);
       setRevTrend(rt);
+      setLoadError('');
+    }).catch(() => {
+      setStats(null);
+      setLoadError('数据加载失败，请刷新重试');
     });
   }, [paidOnly]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  if (loadError) {
+    return <div className="flex items-center justify-center h-64 text-destructive">{loadError}</div>;
+  }
   if (!stats) {
     return <div className="flex items-center justify-center h-64 text-muted-foreground">加载中…</div>;
   }
@@ -130,7 +138,7 @@ export default function AdminDashboard() {
               <div key={d.date} className="flex-1 flex flex-col items-center gap-1">
                 <span className="text-[10px] text-muted-foreground">¥{(d.cents / 100).toFixed(0)}</span>
                 <div
-                  className="w-full bg-destructive/100/80 rounded-t"
+                  className="w-full bg-destructive/80 rounded-t"
                   style={{ height: `${(d.cents / maxRevTrend) * 100}%`, minHeight: d.cents > 0 ? '4px' : '1px' }}
                 />
                 <span className="text-[10px] text-muted-foreground">{d.date.slice(5)}</span>

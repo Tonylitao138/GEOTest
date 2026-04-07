@@ -10,6 +10,7 @@ import { app } from './app';
 import { startWorker } from './lib/worker';
 import { ensureCollection } from './lib/qdrant';
 import { processPending72hJobs } from './services/publication-monitor-scheduler';
+import { processScheduledCitationChecks } from './services/citation-scheduler';
 
 const port = Number(process.env.PORT) || 4620;
 
@@ -25,10 +26,16 @@ serve({ fetch: root.fetch, port }, (info) => {
   ensureCollection().catch((err) => {
     console.warn('[Qdrant] Init collection failed (will retry on first use):', err.message);
   });
-  // 每 30 分钟检查一次 72h 到期监测任务（72h 精度不需要高频轮询）
+  // 每 30 分钟检查一次 72h 到期监测任务
   setInterval(() => {
     processPending72hJobs().catch((err) => {
       console.warn('[72hMonitor] Scheduler error:', err.message);
     });
   }, 30 * 60 * 1000);
+  // 每 60 分钟扫描一次按套餐频率的引用监测（最短间隔 2h，60min 精度足够）
+  setInterval(() => {
+    processScheduledCitationChecks().catch((err) => {
+      console.warn('[CitationScheduler] error:', err.message);
+    });
+  }, 60 * 60 * 1000);
 });

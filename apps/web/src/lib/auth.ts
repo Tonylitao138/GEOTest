@@ -7,6 +7,7 @@ interface AuthUser {
   role: string;
   planType: string;
   companyId: string | null;
+  referralCode: string | null;
 }
 
 interface AuthResponse {

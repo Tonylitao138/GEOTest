@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -108,9 +108,9 @@ function planCurrentShadow(type: string): React.CSSProperties {
 }
 
 const UPGRADE_MODAL_PLANS = [
-  { type: 'BASIC',   name: '基础版', tag: '小微企业首选', monthlyPrice: 39900,  yearlyPrice: 35880  },
-  { type: 'PRO',     name: '专业版', tag: '成长型企业',   monthlyPrice: 99900,  yearlyPrice: 95880  },
-  { type: 'ULTIMATE',name: '旗舰版', tag: '大客户/代理商',monthlyPrice: 299900, yearlyPrice: 249900 },
+  { type: 'BASIC',   name: '基础版', tag: '小微企业首选', monthlyPrice: 39900,  yearlyPrice: 358800  },
+  { type: 'PRO',     name: '专业版', tag: '成长型企业',   monthlyPrice: 99900,  yearlyPrice: 958800  },
+  { type: 'ULTIMATE',name: '旗舰版', tag: '大客户/代理商',monthlyPrice: 299900, yearlyPrice: 2998800 },
 ];
 
 // 对比表格行定义：label 显示名，values 按 FREE/BASIC/PRO/ULTIMATE 顺序
@@ -123,7 +123,7 @@ const COMPARE_ROWS: { group?: string; label: string; values: [string | boolean, 
   {               label: '存储空间',     values: ['100 MB',   '500 MB',     '2 GB',        '10 GB'] },
   {               label: '操作员席位',   values: [false,      '1 个',       '3 个',        '10 个'] },
   { group: '发布与流程', label: '一键流水线', values: [false, true, true, true] },
-  { group: '引用监测', label: '引用监测频率',     values: [false,       '每日 1 次',  '每 6 小时',   '72h 自动'] },
+  { group: '引用监测', label: '引用监测频率',     values: [false,       '每 24 小时', '每 6 小时',   '每 2 小时'] },
   {                   label: '强/中/弱分级',      values: [false,       true,         true,          true] },
   {                   label: '高级引用分析',       values: [false,       false,        true,          true] },
   {                   label: '效果归因时间轴',     values: [false,       false,        true,          true] },
@@ -159,9 +159,9 @@ export default function AccountPage() {
 
   useEffect(() => {
     if (typeof window !== 'undefined' && user?.id) {
-      setReferralUrl(`${window.location.origin}/register?ref=${user.id.slice(0, 8)}`);
+      setReferralUrl(`${window.location.origin}/login?ref=${user.referralCode}`);
     }
-  }, [user?.id]);
+  }, [user?.referralCode]);
   const isOwner = user?.role === 'OWNER';
   const isPaid = subData?.plan?.type && !['FREE', 'REFERRAL'].includes(subData.plan.type);
   const isSpecial = subData?.plan?.type === 'SPECIAL';
@@ -203,8 +203,7 @@ export default function AccountPage() {
   }, [searchParams, isLoading]);
 
   const handleCopyReferral = () => {
-    const code = user?.id?.slice(0, 8) || '';
-    navigator.clipboard.writeText(`${window.location.origin}/register?ref=${code}`);
+    navigator.clipboard.writeText(`${window.location.origin}/login?ref=${user?.referralCode || ''}`);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
   };
@@ -247,28 +246,45 @@ export default function AccountPage() {
     }
   };
 
+  const pollingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
+      if (pollingTimeoutRef.current) clearTimeout(pollingTimeoutRef.current);
+    };
+  }, []);
+
   const startPolling = (outTradeNo: string) => {
+    if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
+    if (pollingTimeoutRef.current) clearTimeout(pollingTimeoutRef.current);
     setPaymentPolling(outTradeNo);
     const timer = setInterval(async () => {
       try {
         const res = await apiFetch<{ status: string }>(`/payment/status/${outTradeNo}`);
         if (res.status === 'PAID') {
           clearInterval(timer);
+          pollingTimerRef.current = null;
           setPaymentPolling(null);
           setPaymentSuccess(true);
           fetchData();
           setTimeout(() => setPaymentSuccess(false), 5000);
         } else if (res.status === 'EXPIRED') {
           clearInterval(timer);
+          pollingTimerRef.current = null;
           setPaymentPolling(null);
         }
       } catch {
         clearInterval(timer);
+        pollingTimerRef.current = null;
         setPaymentPolling(null);
       }
     }, 3000);
-    setTimeout(() => {
+    pollingTimerRef.current = timer;
+    pollingTimeoutRef.current = setTimeout(() => {
       clearInterval(timer);
+      pollingTimerRef.current = null;
       setPaymentPolling(null);
     }, 10 * 60 * 1000);
   };
@@ -410,14 +426,14 @@ export default function AccountPage() {
               <div className="text-sm opacity-80">
                 <p>
                   有效期至：{new Date(subscription.currentPeriodEnd).toISOString().slice(0, 10)}
-                  {(subscription as any).billingCycle === 'monthly' ? '（月付）' : '（年付）'}
+                  {plan?.billingCycle === 'monthly' ? '（月付）' : '（年付）'}
                 </p>
                 {subscription.cancelledAt && <p className="mt-1">已取消自动续费</p>}
               </div>
             ) : plan?.type === 'REFERRAL' ? (
               <p className="text-sm opacity-80">一次性额度，用完即止</p>
             ) : plan?.type === 'FREE' ? (
-              <p className="text-sm opacity-80">免费体验，每月 5 篇文章配额，升级后解锁全部功能</p>
+              <p className="text-sm opacity-80">免费体验，每月 2 篇文章配额，升级后解锁全部功能</p>
             ) : null}
           </div>
           <div className="text-right">
@@ -703,10 +719,10 @@ export default function AccountPage() {
                   const style = PLAN_CARD_STYLES[p.type] || PLAN_CARD_STYLES.BASIC;
                   const isCurrent = p.type === plan?.type;
                   const displayPrice = upgradeBillingCycle === 'yearly'
-                    ? `¥${(p.yearlyPrice / 100).toFixed(0)}`
+                    ? `¥${Math.round(p.yearlyPrice / 12 / 100)}`
                     : `¥${(p.monthlyPrice / 100).toFixed(0)}`;
                   const subPrice = upgradeBillingCycle === 'yearly'
-                    ? `年付 ¥${((p.yearlyPrice * 12) / 100).toFixed(0)}`
+                    ? `年付 ¥${Math.round(p.yearlyPrice / 100)}`
                     : '按月计费';
                   return (
                     <div key={p.type} className="p-4 border-r border-border last:border-r-0" style={isCurrent ? planCurrentShadow(p.type) : {}}>

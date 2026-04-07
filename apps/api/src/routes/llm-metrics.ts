@@ -11,14 +11,15 @@ llmMetricsRoutes.get('/', requireRole('OWNER'), async (c) => {
   const startDate = c.req.query('startDate');
   const endDate = c.req.query('endDate');
 
-  const where: any = {};
+  const user = c.get('user');
+  const where: any = { userId: user.userId };
   if (startDate || endDate) {
     where.createdAt = {};
     if (startDate) where.createdAt.gte = new Date(startDate);
     if (endDate) where.createdAt.lte = new Date(endDate);
   }
 
-  const logs = await prisma.lLMCallLog.findMany({ where });
+  const logs = await prisma.lLMCallLog.findMany({ where, take: 10000 });
 
   const byProvider: Record<string, {
     provider: string;
@@ -69,7 +70,9 @@ llmMetricsRoutes.get('/', requireRole('OWNER'), async (c) => {
 
 // GET /llm-metrics/detail
 llmMetricsRoutes.get('/detail', requireRole('OWNER'), async (c) => {
+  const user = c.get('user');
   const logs = await prisma.lLMCallLog.findMany({
+    where: { userId: user.userId },
     orderBy: { createdAt: 'desc' },
     take: 100,
   });

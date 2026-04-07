@@ -49,8 +49,8 @@ const FEATURES = [
   {
     num: '04',
     title: '多平台智能发布',
-    desc: '「直见通」Chrome 插件协同，模拟本地操作发布至知乎、今日头条、小红书、搜狐、百家号、CSDN，账号密码不离本地，零风控风险。',
-    tags: ['6 大平台', '本地浏览器插件', '零风控风险'],
+    desc: '浏览器插件在本地执行发布，覆盖知乎、今日头条、小红书、搜狐、百家号、CSDN，账号密码不离本地，零风控风险。安装后自动配对，无需手动配置。',
+    tags: ['6 大平台', '安装即配对', '零风控风险'],
     accent: '#d4b89a',
     accentBg: 'rgba(212,184,154,0.07)',
     accentBorder: 'rgba(212,184,154,0.15)',
@@ -80,7 +80,7 @@ const WORKFLOW_STEPS = [
   { num: '02', title: '关键词蒸馏选题', desc: '输入核心关键词，AI 生成三层词库与真实提问场景，一键批量创建内容选题。' },
   { num: '03', title: 'AI 批量生成文章', desc: '切换 8 家国产大模型，RAG 知识库召回，套用 GEO 指令模板，批量产出结构化文章。' },
   { num: '04', title: '自动质检入队', desc: '系统对原创性、敏感词、GEO 适配度三项评分，PASS 后进入发布队列，无需逐篇人工审核。' },
-  { num: '05', title: '「直见通」插件发布', desc: '安装浏览器插件，一键将内容推送至知乎、头条、小红书等 6 大平台，账号密码全程不离本地。' },
+  { num: '05', title: '「直见通」插件发布', desc: '安装浏览器插件后自动配对，一键将内容推送至知乎、头条、小红书等 6 大平台，账号密码全程不离本地。' },
   { num: '06', title: 'AI 引用监测迭代', desc: '系统定期向 8 大模型发起真实提问，量化品牌引用强度与位置，驱动关键词与内容持续迭代。' },
 ];
 
@@ -120,7 +120,7 @@ const PRICING = [
       '内容发布 60 次/月',
       '批量生成（最多 5 篇/批）',
       '一键流水线',
-      '引用监测（每日）+ 强/中/弱分级',
+      '引用监测（每 24 小时）+ 强/中/弱分级',
       'GEO 评分（总分 + 等级）',
       '存储 500 MB',
       '1 个操作员席位',
@@ -168,7 +168,7 @@ const PRICING = [
       '内容发布 900 次/月',
       '批量生成（不限篇数）',
       '一键流水线',
-      '引用监测 72h 自动（无需人工触发）',
+      '引用监测（每 2 小时）+ 72h 自动',
       '高级引用分析 + 效果归因 + 强/中/弱分级',
       'GEO 评分 + URL/文本诊断（不限次）',
       '收录+引用一体化看板',
@@ -402,7 +402,7 @@ export default function Home() {
           </h1>
 
           <p className={`text-lg max-w-2xl mx-auto mb-10 leading-relaxed ${v.hero ? 'anim-up d2' : 'invisible'}`} style={{ color: 'rgba(255,255,255,0.42)' }}>
-            智荐通是专为中国市场打造的 GEO 平台。关键词蒸馏、RAG 内容生成、自动质检、插件多平台发布、AI 引用强度监测，
+            智荐通是专为中国市场打造的 GEO 平台。关键词蒸馏、RAG 内容生成、自动质检、多平台发布、AI 引用强度监测，
             完整闭环让品牌在 DeepSeek、豆包、通义等 8 大模型中被持续引用。
           </p>
 
@@ -493,8 +493,8 @@ export default function Home() {
                 ))}
               </div>
               <div className="p-4 rounded-xl" style={{ background: 'rgba(142,207,184,0.06)', border: '1px solid rgba(142,207,184,0.15)' }}>
-                <p className="text-xs font-semibold mb-1" style={{ color: '#8ecfb8' }}>「直见通」Chrome 插件</p>
-                <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.4)' }}>本地浏览器执行发布，账号密码不经任何服务器，平台封号风险归零。</p>
+                <p className="text-xs font-semibold mb-1" style={{ color: '#8ecfb8' }}>浏览器插件发布</p>
+                <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.4)' }}>安装插件后回到本页自动配对，在本地浏览器执行发布，账号密码不经任何服务器。支持 Chrome、Edge、360、QQ 等主流浏览器。</p>
               </div>
             </div>
           </div>
@@ -641,7 +641,7 @@ export default function Home() {
           </div>
 
           <p className={`mt-6 text-xs text-center ${v.pricing ? 'anim-up' : 'invisible'}`} style={{ color: 'rgba(255,255,255,0.2)' }}>
-            免费版永久可用（5 篇/月），可随时升级或购买加油包 · 年付享 75 折
+            免费版永久可用（2 篇/月），可随时升级或购买加油包 · 年付享优惠
           </p>
         </div>
       </section>
@@ -679,7 +679,10 @@ export default function Home() {
             </div>
             <span className="text-sm font-semibold text-white">智荐通</span>
           </div>
-          <p className="text-xs" style={{ color: 'rgba(255,255,255,0.2)' }}>© 2026 智荐通. 让品牌在 AI 时代被主动推荐。</p>
+          <div className="text-center md:text-left">
+            <p className="text-xs" style={{ color: 'rgba(255,255,255,0.2)' }}>© 2026 智荐通. 让品牌在 AI 时代被主动推荐。</p>
+            <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" className="text-[11px] hover:underline" style={{ color: 'rgba(255,255,255,0.15)' }}>蜀ICP备2026014861号</a>
+          </div>
           {!showDashboardBtn && (
             <div className="flex gap-5">
               <button onClick={() => setShowLoginModal(true)} className="text-xs cursor-pointer hover:text-white transition-colors" style={{ color: 'rgba(255,255,255,0.3)', background: 'none', border: 'none', padding: 0 }}>登录</button>

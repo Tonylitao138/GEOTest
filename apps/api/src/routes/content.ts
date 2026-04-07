@@ -45,7 +45,7 @@ contentRoutes.post('/generate', requireRole('OWNER', 'OPERATOR'), requireQuota('
     taskType: 'content_generate',
     jobId: job.id,
     userId: user.userId,
-    payload: { topicId, provider, opts: { intent } },
+    payload: { topicId, opts: { intent, provider } },
   });
 
   return c.json({ success: true, data: { jobId: job.id, status: 'processing' } }, 202);
@@ -58,6 +58,15 @@ contentRoutes.post('/generate-batch', requireRole('OWNER', 'OPERATOR'), async (c
 
   if (!topicIds?.length) {
     return c.json({ success: false, error: { code: '1001', message: '请提供选题 ID 列表' } }, 400);
+  }
+
+  const topics = await prisma.topic.findMany({
+    where: { id: { in: topicIds } },
+    include: { product: { select: { companyId: true } } },
+  });
+  const invalid = topics.filter((t) => t.product.companyId !== user.companyId);
+  if (invalid.length > 0 || topics.length !== topicIds.length) {
+    return c.json({ success: false, error: { code: '1002', message: '部分选题不存在或无权操作' } }, 403);
   }
 
   const { checkQuota } = await import('../lib/quota');
@@ -93,8 +102,17 @@ contentRoutes.get('/', async (c) => {
   const user = c.get('user');
   const topicId = c.req.query('topicId');
 
+  if (user.role !== 'SUPER_ADMIN' && !user.companyId) {
+    return c.json({ success: true, data: [] });
+  }
+  const where: any = {};
+  if (topicId) where.topicId = topicId;
+  if (user.role !== 'SUPER_ADMIN') {
+    where.topic = { product: { companyId: user.companyId } };
+  }
+
   const contents = await prisma.content.findMany({
-    where: topicId ? { topicId } : undefined,
+    where,
     orderBy: { createdAt: 'desc' },
     include: {
       topic: { select: { title: true, keywords: true, product: { select: { companyId: true, name: true } } } },
@@ -102,13 +120,9 @@ contentRoutes.get('/', async (c) => {
     },
   });
 
-  const filtered = user.role === 'SUPER_ADMIN'
-    ? contents
-    : contents.filter((c) => c.topic.product.companyId === user.companyId);
-
   return c.json({
     success: true,
-    data: filtered.map(({ topic, qualityReports, ...item }) => ({
+    data: contents.map(({ topic, qualityReports, ...item }) => ({
       ...item,
       topicTitle: topic.title,
       topicKeywords: topic.keywords,

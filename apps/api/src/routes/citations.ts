@@ -29,11 +29,10 @@ citationRoutes.get('/', async (c) => {
   const model = c.req.query('model');
   const strength = c.req.query('strength'); // 'strong' | 'medium' | 'weak'
 
-  const where: any = {
-    publication: {
-      content: { topic: { product: { companyId: user.companyId } } },
-    },
-  };
+  const where: any = {};
+  if (user.role !== 'SUPER_ADMIN') {
+    where.publication = { content: { topic: { product: { companyId: user.companyId } } } };
+  }
   if (model) where.aiModel = model;
   if (strength) where.strength = strength;
 
@@ -78,11 +77,10 @@ citationRoutes.get('/stats', async (c) => {
   const startDate = c.req.query('startDate');
   const endDate = c.req.query('endDate');
 
-  const where: any = {
-    publication: {
-      content: { topic: { product: { companyId: user.companyId } } },
-    },
-  };
+  const where: any = {};
+  if (user.role !== 'SUPER_ADMIN') {
+    where.publication = { content: { topic: { product: { companyId: user.companyId } } } };
+  }
   if (startDate || endDate) {
     where.detectedAt = {};
     if (startDate) where.detectedAt.gte = new Date(startDate);
@@ -112,12 +110,11 @@ citationRoutes.get('/stats', async (c) => {
     byContent[cid].citations++;
   }
 
-  const totalPublished = await prisma.publication.count({
-    where: {
-      status: 'SUCCESS',
-      content: { topic: { product: { companyId: user.companyId! } } },
-    },
-  });
+  const pubWhere: any = { status: 'SUCCESS' };
+  if (user.role !== 'SUPER_ADMIN') {
+    pubWhere.content = { topic: { product: { companyId: user.companyId } } };
+  }
+  const totalPublished = await prisma.publication.count({ where: pubWhere });
 
   const citedPublicationIds = new Set(citations.map((c) => c.publicationId));
   const citationRate = totalPublished > 0 ? Math.round((citedPublicationIds.size / totalPublished) * 100) : 0;
@@ -152,13 +149,12 @@ citationRoutes.get('/trend', async (c) => {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);
 
+  const trendWhere: any = { detectedAt: { gte: startDate } };
+  if (user.role !== 'SUPER_ADMIN') {
+    trendWhere.publication = { content: { topic: { product: { companyId: user.companyId } } } };
+  }
   const citations = await prisma.citation.findMany({
-    where: {
-      detectedAt: { gte: startDate },
-      publication: {
-        content: { topic: { product: { companyId: user.companyId! } } },
-      },
-    },
+    where: trendWhere,
     orderBy: { detectedAt: 'asc' },
   });
 
@@ -233,11 +229,12 @@ citationRoutes.get('/unified', async (c) => {
   const user = c.get('user');
   const limit = parseInt(c.req.query('limit') || '20');
 
+  const unifiedPubWhere: any = { status: 'SUCCESS' };
+  if (user.role !== 'SUPER_ADMIN') {
+    unifiedPubWhere.content = { topic: { product: { companyId: user.companyId } } };
+  }
   const publications = await prisma.publication.findMany({
-    where: {
-      status: 'SUCCESS',
-      content: { topic: { product: { companyId: user.companyId! } } },
-    },
+    where: unifiedPubWhere,
     orderBy: { publishedAt: 'desc' },
     take: limit,
     include: {
@@ -291,11 +288,12 @@ citationRoutes.get('/attribution/:publicationId', async (c) => {
   const user = c.get('user');
   const { publicationId } = c.req.param();
 
+  const attrPubWhere: any = { id: publicationId };
+  if (user.role !== 'SUPER_ADMIN') {
+    attrPubWhere.content = { topic: { product: { companyId: user.companyId } } };
+  }
   const pub = await prisma.publication.findFirst({
-    where: {
-      id: publicationId,
-      content: { topic: { product: { companyId: user.companyId! } } },
-    },
+    where: attrPubWhere,
     include: {
       content: { select: { title: true } },
       citations: {

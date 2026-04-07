@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma';
 import { createAccessToken, createRefreshToken, verifyRefreshToken } from '../lib/jwt';
 import { requireAuth } from '../middleware/auth';
@@ -10,8 +11,22 @@ import { checkSendAllowed, recordSendSuccess, checkVerifyAllowed, recordVerifyFa
 import { generateCaptchaToken, consumeCaptchaToken } from '../lib/captcha';
 import { AUTH } from '@geo/shared';
 
-export function hashPassword(password: string): string {
+const BCRYPT_ROUNDS = 12;
+
+function legacySha256(password: string): string {
   return crypto.createHash('sha256').update(password + (process.env.PASSWORD_SALT || 'geo-salt-2026')).digest('hex');
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_ROUNDS);
+}
+
+async function verifyPassword(password: string, storedHash: string): Promise<{ valid: boolean; needsUpgrade: boolean }> {
+  if (storedHash.startsWith('$2')) {
+    return { valid: await bcrypt.compare(password, storedHash), needsUpgrade: false };
+  }
+  const valid = legacySha256(password) === storedHash;
+  return { valid, needsUpgrade: valid };
 }
 
 // 中国大陆手机号格式：1 开头 11 位
@@ -246,6 +261,7 @@ authRoutes.post('/verify', zValidator('json', verifyCodeSchema), async (c) => {
         role: user.role,
         planType: user.planType,
         companyId: user.companyId,
+        referralCode: user.referralCode,
       },
     },
   });
@@ -294,6 +310,7 @@ authRoutes.post('/refresh', async (c) => {
           role: user.role,
           planType: user.planType,
           companyId: user.companyId,
+          referralCode: user.referralCode,
         },
       },
     });
@@ -335,8 +352,8 @@ authRoutes.post('/password-login', zValidator('json', passwordLoginSchema), asyn
     return c.json({ success: false, error: { code: '2004', message: '账户已锁定，请稍后再试' } }, 403);
   }
 
-  const inputHash = hashPassword(password);
-  if (inputHash !== user.passwordHash) {
+  const { valid, needsUpgrade } = await verifyPassword(password, user.passwordHash);
+  if (!valid) {
     const attempts = user.loginAttempts + 1;
     await prisma.user.update({
       where: { id: user.id },
@@ -350,10 +367,11 @@ authRoutes.post('/password-login', zValidator('json', passwordLoginSchema), asyn
     return c.json({ success: false, error: { code: '1002', message: '账号或密码错误' } }, 401);
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { loginAttempts: 0, lockedUntil: null, lastLoginAt: new Date() },
-  });
+  const updateData: any = { loginAttempts: 0, lockedUntil: null, lastLoginAt: new Date() };
+  if (needsUpgrade) {
+    updateData.passwordHash = await hashPassword(password);
+  }
+  await prisma.user.update({ where: { id: user.id }, data: updateData });
 
   const tokenPayload = {
     userId: user.id,
@@ -382,6 +400,7 @@ authRoutes.post('/password-login', zValidator('json', passwordLoginSchema), asyn
         role: user.role,
         planType: user.planType,
         companyId: user.companyId,
+        referralCode: user.referralCode,
       },
     },
   });

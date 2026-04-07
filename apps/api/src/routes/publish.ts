@@ -27,13 +27,15 @@ publishRoutes.post('/', requireRole('OWNER', 'OPERATOR'), requireQuota('PUBLISH'
     where: { id: contentId },
     include: { topic: { select: { product: { select: { companyId: true } } } } },
   });
-  if (!content || content.topic.product.companyId !== user.companyId) {
+  if (!content || (user.role !== 'SUPER_ADMIN' && content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '内容不存在' } }, 404);
   }
 
+  const resolvedCompanyId = user.companyId || content.topic.product.companyId;
+
   if (accountId) {
     const account = await prisma.platformAccount.findFirst({
-      where: { id: accountId, companyId: user.companyId!, platform },
+      where: { id: accountId, companyId: resolvedCompanyId, platform },
     });
     if (!account) {
       return c.json({ success: false, error: { code: '3006', message: '发布账号无效' } }, 400);
@@ -71,7 +73,9 @@ publishRoutes.post('/', requireRole('OWNER', 'OPERATOR'), requireQuota('PUBLISH'
 // GET /publish — 发布记录列表
 publishRoutes.get('/', async (c) => {
   const user = c.get('user');
-  const publications = await prisma.publication.findMany({
+  const companyWhere = user.role === 'SUPER_ADMIN' ? {} : { content: { topic: { product: { companyId: user.companyId || undefined } } } };
+  const filtered = await prisma.publication.findMany({
+    where: companyWhere,
     orderBy: { createdAt: 'desc' },
     include: {
       content: {
@@ -85,8 +89,6 @@ publishRoutes.get('/', async (c) => {
       account: { select: { displayName: true, platform: true, status: true } },
     },
   });
-
-  const filtered = publications.filter((p) => p.content.topic.product.companyId === user.companyId);
 
   return c.json({
     success: true,
@@ -116,7 +118,7 @@ publishRoutes.get('/:id', async (c) => {
       citations: true,
     },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '发布记录不存在' } }, 404);
   }
 
@@ -132,7 +134,7 @@ publishRoutes.post('/:id/ack', requireRole('OWNER', 'OPERATOR'), async (c) => {
     where: { id, status: { in: ['PENDING_EXTENSION', 'QUEUED'] } },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '任务不存在或已被处理' } }, 404);
   }
 
@@ -158,7 +160,7 @@ publishRoutes.post('/:id/confirm', requireRole('OWNER', 'OPERATOR'), zValidator(
     where: { id, status: { in: ['PUBLISHING', 'PENDING_EXTENSION', 'QUEUED'] } },
     include: { content: { select: { id: true, topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '任务不存在或不可确认' } }, 404);
   }
 
@@ -192,7 +194,7 @@ publishRoutes.post('/:id/url', requireRole('OWNER', 'OPERATOR'), zValidator('jso
     where: { id, status: 'SUCCESS' },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '记录不存在' } }, 404);
   }
 
@@ -209,7 +211,7 @@ publishRoutes.post('/:id/retry', requireRole('OWNER', 'OPERATOR'), async (c) => 
     where: { id, status: 'FAILED' },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '发布记录不存在或不可重试' } }, 404);
   }
 
@@ -230,7 +232,7 @@ publishRoutes.post('/:id/cancel', requireRole('OWNER', 'OPERATOR'), async (c) =>
     where: { id, status: { in: ['QUEUED', 'PENDING_EXTENSION', 'PUBLISHING'] } },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '任务不存在或不可取消' } }, 404);
   }
 
@@ -251,10 +253,14 @@ publishRoutes.delete('/:id', requireRole('OWNER', 'OPERATOR'), async (c) => {
     where: { id },
     include: { content: { select: { topic: { select: { product: { select: { companyId: true } } } } } } },
   });
-  if (!pub || pub.content.topic.product.companyId !== user.companyId) {
+  if (!pub || (user.role !== 'SUPER_ADMIN' && pub.content.topic.product.companyId !== user.companyId)) {
     return c.json({ success: false, error: { code: '1002', message: '记录不存在' } }, 404);
   }
 
-  await prisma.publication.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.citation.deleteMany({ where: { publicationId: id } });
+    await tx.indexingResult.deleteMany({ where: { publicationId: id } });
+    await tx.publication.delete({ where: { id } });
+  });
   return c.json({ success: true, data: { id } });
 });

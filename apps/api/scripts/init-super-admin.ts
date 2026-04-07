@@ -1,15 +1,19 @@
 import 'dotenv/config';
-import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
-const SUPER_ADMIN_EMAIL = 'dahuilanglitao@163.com';
-const SUPER_ADMIN_PASSWORD = 'P@ssword7581935';
-const PASSWORD_SALT = process.env.PASSWORD_SALT || 'geo-salt-2026';
+const SUPER_ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || '';
+const SUPER_ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD || '';
 
-function hashPassword(password: string): string {
-  return crypto.createHash('sha256').update(password + PASSWORD_SALT).digest('hex');
+if (!SUPER_ADMIN_EMAIL || !SUPER_ADMIN_PASSWORD) {
+  console.error('请设置环境变量 SUPER_ADMIN_EMAIL 和 SUPER_ADMIN_PASSWORD');
+  process.exit(1);
+}
+
+async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, 12);
 }
 
 async function main() {
@@ -23,7 +27,7 @@ async function main() {
       data: {
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
-        passwordHash: hashPassword(SUPER_ADMIN_PASSWORD),
+        passwordHash: await hashPassword(SUPER_ADMIN_PASSWORD),
       },
     });
     console.log(`✓ 已更新超级管理员: ${SUPER_ADMIN_EMAIL}`);
@@ -34,7 +38,7 @@ async function main() {
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
         planType: 'FREE',
-        passwordHash: hashPassword(SUPER_ADMIN_PASSWORD),
+        passwordHash: await hashPassword(SUPER_ADMIN_PASSWORD),
       },
     });
     await prisma.wallet.create({ data: { userId: user.id, balance: 0 } });

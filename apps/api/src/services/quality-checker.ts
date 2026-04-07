@@ -1,5 +1,67 @@
 import { prisma } from '../lib/prisma';
 
+// ===== 原创度检测 =====
+
+function bigramSimilarity(a: string, b: string): number {
+  const clean = (s: string) => s.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '');
+  const getBigrams = (s: string): Set<string> => {
+    const set = new Set<string>();
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+    return set;
+  };
+  const ca = clean(a), cb = clean(b);
+  if (ca.length < 2 || cb.length < 2) return 0;
+  const ba = getBigrams(ca), bb = getBigrams(cb);
+  let hit = 0;
+  for (const bg of ba) if (bb.has(bg)) hit++;
+  return (2 * hit) / (ba.size + bb.size);
+}
+
+async function computeOriginalityScore(contentId: string, text: string, companyId: string | null): Promise<number> {
+  if (!companyId) return 95;
+  const existing = await prisma.content.findMany({
+    where: {
+      id: { not: contentId },
+      topic: { product: { companyId } },
+      status: { in: ['GENERATED', 'CHECKED', 'PUBLISHED'] },
+    },
+    select: { content: true },
+    take: 50,
+    orderBy: { createdAt: 'desc' },
+  });
+  if (existing.length === 0) return 98;
+
+  let maxSim = 0;
+  for (const ex of existing) {
+    const sim = bigramSimilarity(text, ex.content);
+    if (sim > maxSim) maxSim = sim;
+  }
+  return Math.max(0, Math.round((1 - maxSim) * 100));
+}
+
+// ===== 敏感词检测 =====
+
+const SENSITIVE_WORDS: string[] = [
+  // 虚假宣传
+  '国家级', '世界第一', '全网最低', '绝对安全', '零风险', '稳赚不赔',
+  '100%有效', '百分百', '假一赔万', '史上最强', '全球首创',
+  // 医疗健康违规声称
+  '包治百病', '根治', '药到病除', '祖传秘方', '纯天然无副作用',
+  '替代药物', '治愈率', '临床验证', '杀灭病毒',
+  // 金融违规
+  '保本保息', '高额回报', '躺赚', '日赚万元', '稳定收益',
+  // 侵权风险
+  '破解版', '盗版', '免费下载正版', '激活码',
+];
+
+function detectSensitiveWords(text: string): string[] {
+  const found: string[] = [];
+  for (const word of SENSITIVE_WORDS) {
+    if (text.includes(word)) found.push(word);
+  }
+  return [...new Set(found)];
+}
+
 // ===== 类型定义 =====
 
 export interface CheckItem {
@@ -63,23 +125,25 @@ export async function checkQuality(
 ): Promise<QualityCheckResult> {
   const content = await prisma.content.findUniqueOrThrow({
     where: { id: contentId },
-    include: { topic: true },
+    include: { topic: { include: { product: { select: { companyId: true } } } } },
   });
 
   const text = overrideText || content.content;
   const titleToCheck = overrideTitle || content.title;
+  const companyId = (content.topic as any)?.product?.companyId ?? null;
 
   const result = analyzeContent(text, titleToCheck, content.topic as any, content.schemaOrg as any);
 
-  // 保存检查报告（checks 字段存全量数据向后兼容）
+  const originalityScore = await computeOriginalityScore(contentId, text, companyId);
+
   await prisma.qualityReport.create({
     data: {
       contentId,
       overallScore: result.overallScore,
       passed: result.passed,
       checks: result.checks as any,
-      originalityScore: 90 + Math.random() * 10,
-      sensitiveWords: [],
+      originalityScore,
+      sensitiveWords: detectSensitiveWords(text),
     },
   });
 
@@ -322,14 +386,14 @@ export function analyzeContent(
   const userValueItems = [hasFirstPara, longEnough, hasConclusion];
   const userValueScore = Math.round((userValueItems.filter(Boolean).length / userValueItems.length) * 100);
 
-  // ===== 加权总分 =====
+  // ===== 加权总分（deductions 已反映在维度得分中，不再额外扣减） =====
   const weights = { authority: 0.25, relevance: 0.30, structure: 0.25, userValue: 0.20 };
-  const overallScore = Math.round(
+  const overallScore = Math.max(0, Math.min(100, Math.round(
     authorityScore * weights.authority +
     relevanceScore * weights.relevance +
     structureScore * weights.structure +
     userValueScore * weights.userValue,
-  );
+  )));
 
   const dimensionScores: DimensionScores = {
     authority: {

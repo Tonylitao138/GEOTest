@@ -39,7 +39,27 @@
         }, '*');
       });
     }
+
+    if (msg.type === 'AUTO_PAIR') {
+      chrome.runtime.sendMessage(
+        { type: 'SAVE_CONFIG', token: msg.token, apiBase: msg.apiBase },
+        (response) => {
+          window.postMessage({
+            source: 'zhijiantong-ext',
+            type: 'AUTO_PAIR_RESULT',
+            ok: !!(response && response.ok),
+          }, '*');
+        }
+      );
+    }
   });
 
-  window.postMessage({ source: 'zhijiantong-ext', type: 'BRIDGE_READY' }, '*');
+  // 通知网页插件已就绪，同时携带当前配对状态
+  chrome.runtime.sendMessage({ type: 'GET_STATUS' }, (response) => {
+    window.postMessage({
+      source: 'zhijiantong-ext',
+      type: 'BRIDGE_READY',
+      paired: !!(response && response.token),
+    }, '*');
+  });
 })();

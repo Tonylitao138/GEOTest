@@ -5,6 +5,7 @@ export interface ExtensionContext {
   userId: string;
   companyId: string;
   tokenId: string;
+  role: string;
 }
 
 declare module 'hono' {
@@ -30,6 +31,14 @@ export const requireExtensionAuth: MiddlewareHandler = async (c, next) => {
     }, 401);
   }
 
+  const user = await prisma.user.findUnique({ where: { id: record.userId }, select: { role: true, status: true } });
+  if (!user || user.status === 'DISABLED') {
+    return c.json({
+      success: false,
+      error: { code: '2003', message: '用户不存在或已被禁用' },
+    }, 401);
+  }
+
   await prisma.extensionToken.update({
     where: { id: record.id },
     data: { lastSeen: new Date() },
@@ -39,6 +48,7 @@ export const requireExtensionAuth: MiddlewareHandler = async (c, next) => {
     userId: record.userId,
     companyId: record.companyId,
     tokenId: record.id,
+    role: user.role,
   });
 
   await next();

@@ -5,6 +5,7 @@ import { randomBytes } from 'crypto';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { requireExtensionAuth } from '../middleware/extension-auth';
+import { schedule72hMonitor } from '../services/publication-monitor-scheduler';
 
 export const extensionRoutes = new Hono();
 
@@ -130,10 +131,11 @@ pluginRoutes.use('*', requireExtensionAuth);
 pluginRoutes.get('/heartbeat', async (c) => {
   const ext = c.get('extension');
 
+  const companyFilter = ext.role === 'SUPER_ADMIN' ? {} : { content: { topic: { product: { companyId: ext.companyId } } } };
   const pendingTasks = await prisma.publication.findMany({
     where: {
       status: 'PENDING_EXTENSION',
-      content: { topic: { product: { companyId: ext.companyId } } },
+      ...companyFilter,
     },
     include: {
       content: { select: { title: true, content: true, contentHtml: true } },
@@ -166,8 +168,9 @@ pluginRoutes.get('/accounts-by-platform', async (c) => {
     return c.json({ success: false, error: { code: '1001', message: '缺少 platform 参数' } }, 400);
   }
 
+  const acctWhere = ext.role === 'SUPER_ADMIN' ? { platform } : { companyId: ext.companyId, platform };
   const accounts = await prisma.platformAccount.findMany({
-    where: { companyId: ext.companyId, platform },
+    where: acctWhere,
     select: { id: true, platform: true, displayName: true, status: true },
   });
 
@@ -187,8 +190,9 @@ pluginRoutes.post('/account-status', zValidator('json', reportAccountSchema), as
   const ext = c.get('extension');
   const body = c.req.valid('json');
 
+  const acctStatusWhere = ext.role === 'SUPER_ADMIN' ? { id: body.accountId } : { id: body.accountId, companyId: ext.companyId };
   const account = await prisma.platformAccount.findFirst({
-    where: { id: body.accountId, companyId: ext.companyId },
+    where: acctStatusWhere,
   });
   if (!account) {
     return c.json({ success: false, error: { code: '1002', message: '账号不存在' } }, 404);
@@ -220,10 +224,11 @@ pluginRoutes.post('/publish-result', zValidator('json', publishResultSchema), as
   const ext = c.get('extension');
   const body = c.req.valid('json');
 
+  const pubCompanyFilter = ext.role === 'SUPER_ADMIN' ? {} : { content: { topic: { product: { companyId: ext.companyId } } } };
   const pub = await prisma.publication.findFirst({
     where: {
       id: body.publicationId,
-      content: { topic: { product: { companyId: ext.companyId } } },
+      ...pubCompanyFilter,
     },
   });
   if (!pub) {
@@ -245,6 +250,8 @@ pluginRoutes.post('/publish-result', zValidator('json', publishResultSchema), as
       where: { id: pub.contentId },
       data: { status: 'PUBLISHED' },
     });
+
+    schedule72hMonitor(body.publicationId, ext.userId).catch(() => {});
   } else {
     const canRetry = pub.retryCount < pub.maxRetries;
     await prisma.publication.update({
@@ -265,10 +272,11 @@ pluginRoutes.get('/task/:id', async (c) => {
   const ext = c.get('extension');
   const id = c.req.param('id');
 
+  const taskCompanyFilter = ext.role === 'SUPER_ADMIN' ? {} : { content: { topic: { product: { companyId: ext.companyId } } } };
   const pub = await prisma.publication.findFirst({
     where: {
       id,
-      content: { topic: { product: { companyId: ext.companyId } } },
+      ...taskCompanyFilter,
     },
     include: {
       content: { select: { title: true, content: true, contentHtml: true } },
@@ -301,11 +309,12 @@ pluginRoutes.post('/ack-task', zValidator('json', ackTaskSchema), async (c) => {
   const ext = c.get('extension');
   const { publicationId } = c.req.valid('json');
 
+  const ackCompanyFilter = ext.role === 'SUPER_ADMIN' ? {} : { content: { topic: { product: { companyId: ext.companyId } } } };
   const pub = await prisma.publication.findFirst({
     where: {
       id: publicationId,
       status: { in: ['PENDING_EXTENSION', 'QUEUED'] },
-      content: { topic: { product: { companyId: ext.companyId } } },
+      ...ackCompanyFilter,
     },
   });
   if (!pub) {

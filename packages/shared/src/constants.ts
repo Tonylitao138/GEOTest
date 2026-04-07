@@ -17,7 +17,14 @@ export const CONTENT = {
 };
 
 export const MONITOR = {
-  CITATION_CHECK_INTERVAL_HOURS: 6,
+  CITATION_CHECK_INTERVAL_HOURS: {
+    FREE: 0,
+    REFERRAL: 0,
+    BASIC: 24,
+    PRO: 6,
+    ULTIMATE: 2,
+    SPECIAL: 2,
+  } as Record<string, number>,
   INDEXING_VERIFY_HOURS: [24, 48, 72],
 };
 
@@ -178,7 +185,7 @@ export const PLANS: Record<Exclude<PlanType, 'SPECIAL'>, PlanConfig> = {
     name: '基础版',
     displayNameZh: '基础版',
     priceCentsMonthly: 39900,
-    priceCentsYearly: 35880, // ¥299/月 年付
+    priceCentsYearly: 358800, // ¥299/月 × 12 = ¥3588/年
     billingCycle: 'monthly',
     recommended: true,
     tag: '小微企业首选',
@@ -205,7 +212,7 @@ export const PLANS: Record<Exclude<PlanType, 'SPECIAL'>, PlanConfig> = {
     name: '专业版',
     displayNameZh: '专业版',
     priceCentsMonthly: 99900,
-    priceCentsYearly: 95880, // ¥799/月 年付
+    priceCentsYearly: 958800, // ¥799/月 × 12 = ¥9588/年
     billingCycle: 'monthly',
     tag: '成长型企业',
     quota: {
@@ -231,7 +238,7 @@ export const PLANS: Record<Exclude<PlanType, 'SPECIAL'>, PlanConfig> = {
     name: '旗舰版',
     displayNameZh: '旗舰版',
     priceCentsMonthly: 299900,
-    priceCentsYearly: 249900, // ¥2499/月 年付（¥29988/年）
+    priceCentsYearly: 2998800, // ¥2499/月 × 12 = ¥29988/年
     billingCycle: 'monthly',
     tag: '大客户/代理商',
     quota: {

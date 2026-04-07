@@ -291,7 +291,7 @@ adminRoutes.post('/accounts', zodV('json', adminCreateAccountSchema), async (c) 
     return c.json({ success: false, error: { code: '2006', message: '邮箱已存在' } }, 409);
   }
 
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPassword(password);
   const specialConfigData = planType === 'SPECIAL'
     ? {
         articlesPerMonth: body.articlesPerMonth,
@@ -353,7 +353,7 @@ adminRoutes.patch('/users/:id/permissions', zodV('json', adminUpdateUserPermissi
     const { email, password } = payload;
     const userUpdate: Record<string, unknown> = {};
     if (email !== undefined) userUpdate.email = email;
-    if (password) userUpdate.passwordHash = hashPassword(password);
+    if (password) userUpdate.passwordHash = await hashPassword(password);
     if (Object.keys(userUpdate).length > 0) {
       if (email !== undefined) {
         const existing = await prisma.user.findFirst({ where: { email, id: { not: id } } });
@@ -370,7 +370,7 @@ adminRoutes.patch('/users/:id/permissions', zodV('json', adminUpdateUserPermissi
   if (role !== undefined) userUpdate.role = role;
   if (planType !== undefined) userUpdate.planType = planType;
   if (status !== undefined) userUpdate.status = status;
-  if (password) userUpdate.passwordHash = hashPassword(password);
+  if (password) userUpdate.passwordHash = await hashPassword(password);
 
   if (email !== undefined) {
     const existing = await prisma.user.findFirst({ where: { email, id: { not: id } } });
@@ -581,7 +581,7 @@ adminRoutes.delete('/llm-config/models', async (c) => {
     delete customModels[provider];
     return { ...current, customModels };
   });
-  return c.json({ success: true, data: { provider, models: PROVIDER_META[provider].models } });
+  return c.json({ success: true, data: { provider, models: PROVIDER_META[provider]?.models ?? [] } });
 });
 
 const PURPOSE_LABELS: Record<string, string> = {
@@ -600,55 +600,58 @@ adminRoutes.get('/llm-config/usage', async (c) => {
   const since = new Date();
   since.setDate(since.getDate() - days);
 
-  const logs = await prisma.lLMCallLog.findMany({
-    where: { createdAt: { gte: since } },
-    orderBy: { createdAt: 'desc' },
-  });
+  const [byProviderAgg, byPurposeAgg, successByProvider, dailyAgg, totals] = await Promise.all([
+    prisma.lLMCallLog.groupBy({
+      by: ['provider'],
+      _count: true,
+      _sum: { tokensUsed: true, latencyMs: true },
+      where: { createdAt: { gte: since } },
+    }),
+    prisma.lLMCallLog.groupBy({
+      by: ['purpose'],
+      _count: true,
+      _sum: { tokensUsed: true },
+      where: { createdAt: { gte: since } },
+    }),
+    prisma.lLMCallLog.groupBy({
+      by: ['provider'],
+      _count: true,
+      where: { createdAt: { gte: since }, success: true },
+    }),
+    prisma.$queryRawUnsafe<{ day: string; tokens: bigint }[]>(
+      `SELECT TO_CHAR("createdAt", 'YYYY-MM-DD') as day, SUM("tokensUsed")::bigint as tokens FROM "llm_call_logs" WHERE "createdAt" >= $1 GROUP BY day ORDER BY day`,
+      since,
+    ),
+    prisma.lLMCallLog.aggregate({
+      _count: true,
+      _sum: { tokensUsed: true },
+      where: { createdAt: { gte: since } },
+    }),
+  ]);
 
-  const byProvider: Record<string, { calls: number; success: number; tokens: number; latencySum: number }> = {};
-  const byPurpose: Record<string, { calls: number; tokens: number }> = {};
-  const dailyTokens: Record<string, number> = {};
-
-  for (const log of logs) {
-    if (!byProvider[log.provider]) byProvider[log.provider] = { calls: 0, success: 0, tokens: 0, latencySum: 0 };
-    const p = byProvider[log.provider];
-    p.calls++;
-    if (log.success) p.success++;
-    p.tokens += log.tokensUsed;
-    p.latencySum += log.latencyMs;
-
-    const purpose = log.purpose || 'other';
-    if (!byPurpose[purpose]) byPurpose[purpose] = { calls: 0, tokens: 0 };
-    byPurpose[purpose].calls++;
-    byPurpose[purpose].tokens += log.tokensUsed;
-
-    const day = log.createdAt.toISOString().split('T')[0];
-    dailyTokens[day] = (dailyTokens[day] || 0) + log.tokensUsed;
-  }
+  const successMap = Object.fromEntries(successByProvider.map((s) => [s.provider, s._count]));
 
   return c.json({
     success: true,
     data: {
       period: { days, since: since.toISOString() },
-      totalCalls: logs.length,
-      totalTokens: logs.reduce((s, l) => s + l.tokensUsed, 0),
-      byProvider: Object.entries(byProvider).map(([name, v]) => ({
-        provider: name,
-        label: PROVIDER_META[name]?.label || name,
-        calls: v.calls,
-        successRate: v.calls > 0 ? Math.round((v.success / v.calls) * 100) : 0,
-        avgLatencyMs: v.calls > 0 ? Math.round(v.latencySum / v.calls) : 0,
-        tokens: v.tokens,
+      totalCalls: totals._count,
+      totalTokens: totals._sum.tokensUsed || 0,
+      byProvider: byProviderAgg.map((p) => ({
+        provider: p.provider,
+        label: PROVIDER_META[p.provider]?.label || p.provider,
+        calls: p._count,
+        successRate: p._count > 0 ? Math.round(((successMap[p.provider] || 0) / p._count) * 100) : 0,
+        avgLatencyMs: p._count > 0 ? Math.round((p._sum.latencyMs || 0) / p._count) : 0,
+        tokens: p._sum.tokensUsed || 0,
       })),
-      byPurpose: Object.entries(byPurpose).map(([purpose, v]) => ({
-        purpose,
-        label: PURPOSE_LABELS[purpose] || purpose,
-        calls: v.calls,
-        tokens: v.tokens,
+      byPurpose: byPurposeAgg.map((p) => ({
+        purpose: p.purpose,
+        label: PURPOSE_LABELS[p.purpose] || p.purpose,
+        calls: p._count,
+        tokens: p._sum.tokensUsed || 0,
       })),
-      dailyTokens: Object.entries(dailyTokens)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, tokens]) => ({ date, tokens })),
+      dailyTokens: dailyAgg.map((d) => ({ date: d.day, tokens: Number(d.tokens) })),
     },
   });
 });
@@ -702,7 +705,7 @@ adminRoutes.post('/special-accounts', zodV('json', specialAccountCreateSchema), 
     return c.json({ success: false, error: { code: '2006', message: '邮箱已存在' } }, 409);
   }
 
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPassword(password);
 
   const user = await prisma.user.create({
     data: {
@@ -734,7 +737,7 @@ adminRoutes.patch('/special-accounts/:id', zodV('json', specialAccountUpdateSche
   }
 
   const userUpdate: Record<string, unknown> = {};
-  if (password) userUpdate.passwordHash = hashPassword(password);
+  if (password) userUpdate.passwordHash = await hashPassword(password);
 
   await Promise.all([
     Object.keys(userUpdate).length > 0
@@ -777,7 +780,20 @@ adminRoutes.delete('/special-accounts/:id', async (c) => {
     return c.json({ success: false, error: { code: '1002', message: '特殊账户不存在' } }, 404);
   }
 
-  await prisma.user.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.user.updateMany({ where: { parentId: id }, data: { parentId: null } });
+    await tx.verificationCode.deleteMany({ where: { userId: id } });
+    await tx.usageRecord.deleteMany({ where: { userId: id } });
+    await tx.subscription.deleteMany({ where: { userId: id } });
+    await tx.specialAccountConfig.deleteMany({ where: { userId: id } });
+    const wallet = await tx.wallet.findUnique({ where: { userId: id }, select: { id: true } });
+    if (wallet) {
+      await tx.transaction.deleteMany({ where: { walletId: wallet.id } });
+      await tx.wallet.delete({ where: { id: wallet.id } });
+    }
+    await tx.user.delete({ where: { id } });
+  });
+
   return c.json({ success: true, data: { message: '账户已删除' } });
 });
 

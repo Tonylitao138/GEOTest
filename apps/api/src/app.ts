@@ -29,8 +29,6 @@ import { paymentRoutes } from './routes/payment';
 import { adminRoutes } from './routes/admin';
 import { geoAnalyzeRoutes } from './routes/geo-analyze';
 import { notificationRoutes } from './routes/notifications';
-import { serveStatic } from 'hono/serve-static';
-
 const app = new Hono().basePath('/api/v1');
 
 app.use('*', requestLogger);
@@ -42,7 +40,7 @@ app.use('*', cors({
   origin: ALLOWED_ORIGINS.includes('*') ? '*' : (origin) => {
     return ALLOWED_ORIGINS.includes(origin) ? origin : '';
   },
-  allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'X-Extension-Token'],
 }));
 app.use('*', rateLimiter);

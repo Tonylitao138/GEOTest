@@ -7,7 +7,7 @@ import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
 import {
   Send, RefreshCw, XCircle, ExternalLink, Clock, CheckCircle2,
-  AlertCircle, Plug, Trash2, Copy, Play, Search, Zap, AlertTriangle,
+  AlertCircle, Plug, Trash2, Copy, Play, Search, AlertTriangle,
 } from 'lucide-react';
 import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
 
@@ -92,6 +92,28 @@ export default function PublishPage() {
     loadAll();
   }, [router]);
 
+  // 监听插件 bridge，静默自动配对
+  useEffect(() => {
+    function handleBridgeMessage(event: MessageEvent) {
+      if (event.source !== window) return;
+      const msg = event.data;
+      if (!msg || msg.source !== 'zhijiantong-ext') return;
+      if (msg.type === 'BRIDGE_READY' && !msg.paired) {
+        (async () => {
+          try {
+            const data = await apiFetch<{ token: string }>('/extension/web/token', { method: 'POST' });
+            window.postMessage({ source: 'zhijiantong-web', type: 'AUTO_PAIR', token: data.token, apiBase: `${window.location.origin}/api/v1` }, '*');
+          } catch {}
+        })();
+      }
+      if (msg.type === 'AUTO_PAIR_RESULT' && msg.ok) {
+        loadAll();
+      }
+    }
+    window.addEventListener('message', handleBridgeMessage);
+    return () => window.removeEventListener('message', handleBridgeMessage);
+  }, []);
+
   // 活跃任务轮询
   useEffect(() => {
     const hasActive = pubs.some((p) => ['QUEUED', 'PENDING_EXTENSION', 'PUBLISHING', 'RETRYING'].includes(p.status));
@@ -129,7 +151,7 @@ export default function PublishPage() {
   }
 
   // 为每个平台分别创建发布任务
-  async function handlePublish(mode: 'auto' | 'manual') {
+  async function handlePublish() {
     if (!selectedContent || selectedPlatforms.length === 0) {
       setError('请选择文章和至少一个平台');
       return;
@@ -251,7 +273,6 @@ export default function PublishPage() {
 
   if (loading) return <div className="flex items-center justify-center min-h-[400px] text-muted-foreground">加载中...</div>;
 
-  const pluginOnline = extensionStatus.online;
   const pluginConnected = extensionStatus.connected;
 
   return (
@@ -271,38 +292,15 @@ export default function PublishPage() {
         </button>
       </div>
 
-      {/* ── 插件状态栏（醒目提示） ── */}
-      {!pluginOnline && (
-        <div className={`flex items-start gap-3 p-4 rounded-lg border ${
-          pluginConnected
-            ? 'bg-amber-500/10 border-amber-500/30'
-            : 'bg-destructive/10 border-destructive/30'
-        }`}>
-          <AlertTriangle size={18} className={`flex-shrink-0 mt-0.5 ${pluginConnected ? 'text-amber-500' : 'text-destructive'}`} />
+      {/* ── 插件状态栏 ── */}
+      {!pluginConnected && (
+        <div className="flex items-start gap-3 p-4 rounded-lg border bg-muted/30 border-border">
+          <AlertTriangle size={18} className="flex-shrink-0 mt-0.5 text-muted-foreground" />
           <div className="flex-1 min-w-0">
-            <p className={`text-sm font-semibold ${pluginConnected ? 'text-amber-700' : 'text-destructive'}`}>
-              {pluginConnected ? '插件已配对但当前不在线' : '⚠️ 发布前必须安装浏览器插件'}
-            </p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {pluginConnected
-                ? '一键自动发布需要插件在线运行。请打开 Chrome 并确保插件正常运行。半自动发布（手动粘贴）不受影响。'
-                : '插件负责自动填充内容并执行发布，没有插件只能使用半自动（手动复制粘贴）方式。请先完成插件安装和配对。'}
-            </p>
+            <p className="text-sm font-semibold text-foreground">发布前需安装浏览器插件</p>
+            <p className="text-xs text-muted-foreground mt-0.5">插件用于在平台编辑页自动复制内容到剪贴板，方便粘贴发布。安装插件后回到本页即可自动配对。</p>
           </div>
-          <Link
-            href="/publish/accounts"
-            className="flex-shrink-0 px-3 py-1.5 text-xs font-medium bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors"
-          >
-            {pluginConnected ? '查看状态' : '去安装插件 →'}
-          </Link>
-        </div>
-      )}
-
-      {pluginOnline && (
-        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
-          <p className="text-xs text-emerald-700 font-medium flex-1">插件已在线，支持一键自动发布</p>
-          <Link href="/publish/accounts" className="text-xs text-emerald-600 hover:underline">管理账号</Link>
+          <Link href="/publish/accounts" className="flex-shrink-0 px-3 py-1.5 text-xs font-medium bg-foreground text-background rounded-lg hover:bg-foreground/90 transition-colors">去安装插件</Link>
         </div>
       )}
 
@@ -365,30 +363,20 @@ export default function PublishPage() {
               );
             })}
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1.5">绿点 = 已关联账号，插件可自动发布；无绿点的平台仅支持半自动</p>
+          <p className="text-[11px] text-muted-foreground mt-1.5">绿点 = 已关联账号</p>
         </div>
 
         {/* 操作按钮 */}
         <div className="flex items-center gap-3 pt-1">
           <button
-            onClick={() => handlePublish('auto')}
+            onClick={() => handlePublish()}
             disabled={publishing || !selectedContent || selectedPlatforms.length === 0}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <Zap size={14} />
-            {publishing ? '提交中...' : '一键自动发布'}
-          </button>
-          <button
-            onClick={() => handlePublish('manual')}
-            disabled={publishing || !selectedContent || selectedPlatforms.length === 0}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-lg border border-border text-foreground text-sm font-medium hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-foreground text-background text-sm font-medium hover:bg-foreground/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             <Send size={14} />
-            {publishing ? '提交中...' : '半自动发布'}
+            {publishing ? '提交中...' : '创建发布任务'}
           </button>
-          <p className="text-xs text-muted-foreground hidden sm:block">
-            {pluginOnline ? '自动：插件自动填写并发布｜半自动：手动复制粘贴到平台' : '插件不在线，只能使用半自动'}
-          </p>
+          <p className="text-xs text-muted-foreground hidden sm:block">创建后在下方列表中逐步复制标题和正文，粘贴到平台发布</p>
         </div>
       </div>
 
@@ -412,17 +400,17 @@ export default function PublishPage() {
               />
             </div>
             <select value={filterPlatform} onChange={(e) => setFilterPlatform(e.target.value)}
-              className="h-8 px-2.5 rounded-md border border-border text-xs bg-card focus:outline-none">
-              <option value="">所有平台</option>
-              {Object.entries(PLATFORM_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              className="h-8 px-2.5 rounded-md border border-border text-xs text-foreground bg-card focus:outline-none">
+              <option value="" className="bg-card text-foreground">所有平台</option>
+              {Object.entries(PLATFORM_NAMES).map(([k, v]) => <option key={k} value={k} className="bg-card text-foreground">{v}</option>)}
             </select>
             <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}
-              className="h-8 px-2.5 rounded-md border border-border text-xs bg-card focus:outline-none">
-              <option value="">所有状态</option>
-              <option value="PENDING_EXTENSION">待发布</option>
-              <option value="PUBLISHING">发布中</option>
-              <option value="SUCCESS">已发布</option>
-              <option value="FAILED">失败</option>
+              className="h-8 px-2.5 rounded-md border border-border text-xs text-foreground bg-card focus:outline-none">
+              <option value="" className="bg-card text-foreground">所有状态</option>
+              <option value="PENDING_EXTENSION" className="bg-card text-foreground">待发布</option>
+              <option value="PUBLISHING" className="bg-card text-foreground">发布中</option>
+              <option value="SUCCESS" className="bg-card text-foreground">已发布</option>
+              <option value="FAILED" className="bg-card text-foreground">失败</option>
             </select>
             {(searchQuery || filterPlatform || filterStatus) && (
               <button onClick={() => { setSearchQuery(''); setFilterPlatform(''); setFilterStatus(''); }}
@@ -458,13 +446,13 @@ export default function PublishPage() {
                         <p className="text-[11px] text-destructive mt-1 break-words whitespace-normal leading-relaxed">
                           {pub.errorMsg}
                           {pub.retryCount >= pub.maxRetries && (
-                            <span className="ml-1 text-muted-foreground">（重试已达上限，请手动复制粘贴发布）</span>
+                            <span className="ml-1 text-muted-foreground">（重试已达上限，请使用半自动发布）</span>
                           )}
                         </p>
                       )}
                       {pendingTooLong && (
                         <p className="text-[11px] text-amber-600 mt-1">
-                          等待超过 3 分钟——请确认浏览器已打开且插件正在运行，或切换为半自动手动发布。
+                          等待超过 3 分钟——请确认浏览器已打开且插件正在运行，或使用半自动发布。
                         </p>
                       )}
                     </div>

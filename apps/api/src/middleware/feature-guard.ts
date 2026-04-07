@@ -4,6 +4,7 @@ import { hasFeature, FeatureFlag } from '@geo/shared';
 export function featureGuard(flag: FeatureFlag): MiddlewareHandler {
   return async (c, next) => {
     const user = c.get('user');
+    if (user.role === 'SUPER_ADMIN') { await next(); return; }
     const planType: string = user.planType ?? 'FREE';
 
     if (!hasFeature(planType, flag)) {

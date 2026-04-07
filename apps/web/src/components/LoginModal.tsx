@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { getCaptchaToken, sendSmsCode, verifySmsCode, passwordLogin } from '@/lib/auth';
 import { Eye, EyeOff, LayoutDashboard, Shield, X } from 'lucide-react';
 import SliderCaptcha from '@/components/SliderCaptcha';
@@ -16,7 +16,9 @@ interface LoginModalProps {
 
 export default function LoginModal({ onClose }: LoginModalProps) {
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>('login');
+  const searchParams = useSearchParams();
+  const referralCode = useMemo(() => searchParams.get('ref') || '', [searchParams]);
+  const [mode, setMode] = useState<Mode>(referralCode ? 'register' : 'login');
   const [step, setStep] = useState<Step>('phone');
   const [loginMethod, setLoginMethod] = useState<LoginMethod>('sms');
 
@@ -51,11 +53,18 @@ export default function LoginModal({ onClose }: LoginModalProps) {
     setError('');
   }, []);
 
+  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => { if (countdownRef.current) clearInterval(countdownRef.current); };
+  }, []);
+
   function startCountdown(seconds: number) {
+    if (countdownRef.current) clearInterval(countdownRef.current);
     setCountdown(seconds);
-    const timer = setInterval(() => {
+    countdownRef.current = setInterval(() => {
       setCountdown((prev) => {
-        if (prev <= 1) { clearInterval(timer); return 0; }
+        if (prev <= 1) { clearInterval(countdownRef.current!); countdownRef.current = null; return 0; }
         return prev - 1;
       });
     }, 1000);
@@ -97,7 +106,7 @@ export default function LoginModal({ onClose }: LoginModalProps) {
     setError('');
     setLoading(true);
     try {
-      const data = await verifySmsCode(phone, code, mode === 'login' ? 'login' : 'register');
+      const data = await verifySmsCode(phone, code, mode === 'login' ? 'login' : 'register', mode === 'register' && referralCode ? referralCode : undefined);
       if (data.user.role === 'SUPER_ADMIN') setShowEntryChoice(true);
       else router.push(getPostLoginPath());
     } catch (err: any) {

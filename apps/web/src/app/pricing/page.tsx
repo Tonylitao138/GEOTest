@@ -21,7 +21,7 @@ const PLANS_CONFIG = [
       publishes: '2 次/月',
       storage: '100 MB',
       operators: '仅主账号',
-      monitoring: '每周 1 次',
+      monitoring: '不可用',
       batchGen: false,
       pipeline: false,
       customLlm: false,
@@ -47,7 +47,7 @@ const PLANS_CONFIG = [
       publishes: '60 次/月',
       storage: '500 MB',
       operators: '1 个免费，超出 ¥120/人/月',
-      monitoring: '每日 1 次',
+      monitoring: '每 24 小时',
       batchGen: '最多 5 篇/次',
       pipeline: true,
       customLlm: false,
@@ -73,7 +73,7 @@ const PLANS_CONFIG = [
       publishes: '180 次/月',
       storage: '2 GB',
       operators: '3 个免费，超出 ¥100/人/月',
-      monitoring: '每 6 小时 1 次',
+      monitoring: '每 6 小时',
       batchGen: '最多 20 篇/次',
       pipeline: true,
       customLlm: true,
@@ -99,7 +99,7 @@ const PLANS_CONFIG = [
       publishes: '900 次/月',
       storage: '10 GB',
       operators: '10 个免费，超出 ¥80/人/月',
-      monitoring: '每小时 1 次',
+      monitoring: '每 2 小时',
       batchGen: '无限',
       pipeline: true,
       customLlm: true,
@@ -197,7 +197,7 @@ export default function PricingPage() {
         </div>
 
         {/* 套餐卡片 */}
-        <div className="grid grid-cols-4 gap-5 mb-16">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-16">
           {PLANS_CONFIG.map((plan) => {
             const price = billingCycle === 'yearly' ? plan.yearlyPrice : plan.monthlyPrice;
             return (
@@ -327,7 +327,7 @@ export default function PricingPage() {
               },
               {
                 q: '配额用完了怎么办？',
-                a: '可购买加量包（文章生成包 ¥99/10 篇），按需付费，当月有效；或直接升级到更高套餐获得更多配额。',
+                a: '可购买加量包（小加油包 ¥49/30 篇起），按需付费，当月有效；或直接升级到更高套餐获得更多配额。',
               },
               {
                 q: '席位如何计费？',
@@ -376,6 +376,8 @@ export default function PricingPage() {
       <footer className="border-t border-border mt-16 py-8">
         <div className="max-w-6xl mx-auto px-6 text-center text-sm text-muted-foreground">
           © 2026 智荐通 · GEO 自动化营销系统
+          <br />
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground/50 hover:underline">蜀ICP备2026014861号</a>
         </div>
       </footer>
     </div>

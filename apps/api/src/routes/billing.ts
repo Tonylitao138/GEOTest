@@ -17,19 +17,26 @@ billingRoutes.get('/balance', requireRole('OWNER'), async (c) => {
   });
 });
 
-// POST /billing/recharge
-billingRoutes.post('/recharge', requireRole('OWNER'), async (c) => {
-  const user = c.get('user');
-  const { amount } = await c.req.json<{ amount: number }>();
+// POST /billing/recharge — 仅限超管手动调账
+billingRoutes.post('/recharge', requireRole('SUPER_ADMIN'), async (c) => {
+  const { amount, targetUserId } = await c.req.json<{ amount: number; targetUserId: string }>();
 
+  if (!targetUserId) {
+    return c.json({ success: false, error: { code: '1001', message: '缺少目标用户 ID' } }, 400);
+  }
   if (!amount || amount <= 0) {
     return c.json({ success: false, error: { code: '1001', message: '充值金额无效' } }, 400);
   }
 
+  const targetUser = await prisma.user.findUnique({ where: { id: targetUserId }, select: { id: true } });
+  if (!targetUser) {
+    return c.json({ success: false, error: { code: '1002', message: '目标用户不存在' } }, 404);
+  }
+
   const wallet = await prisma.wallet.upsert({
-    where: { userId: user.userId },
+    where: { userId: targetUserId },
     update: { balance: { increment: amount } },
-    create: { userId: user.userId, balance: amount },
+    create: { userId: targetUserId, balance: amount },
   });
 
   await prisma.transaction.create({
@@ -37,7 +44,7 @@ billingRoutes.post('/recharge', requireRole('OWNER'), async (c) => {
       walletId: wallet.id,
       type: 'RECHARGE',
       amount,
-      description: `充值 ${(amount / 100).toFixed(2)} 元`,
+      description: `超管调账 充值 ${(amount / 100).toFixed(2)} 元`,
     },
   });
 
