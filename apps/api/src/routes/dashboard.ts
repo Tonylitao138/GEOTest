@@ -20,9 +20,13 @@ dashboardRoutes.get('/overview', async (c) => {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
-  const products = companyId
-    ? await prisma.product.findMany({ where: { companyId }, select: { id: true } })
-    : [];
+  const isSuperAdmin = user.role === 'SUPER_ADMIN';
+
+  const products = isSuperAdmin
+    ? await prisma.product.findMany({ select: { id: true } })
+    : companyId
+      ? await prisma.product.findMany({ where: { companyId }, select: { id: true } })
+      : [];
   const productIds = products.map((p) => p.id);
 
   const topicWhere = productIds.length ? { productId: { in: productIds } } : { productId: '__none__' };
@@ -40,11 +44,11 @@ dashboardRoutes.get('/overview', async (c) => {
     prisma.topic.count({ where: { ...topicWhere, createdAt: { gte: todayStart } } }),
     prisma.content.count({ where: { topic: topicWhere } }),
     prisma.content.count({ where: { topic: topicWhere, createdAt: { gte: todayStart } } }),
-    companyId ? prisma.galleryImage.count({ where: { companyId } }) : Promise.resolve(0),
-    companyId ? prisma.platformAccount.count({ where: { companyId } }) : Promise.resolve(0),
-    companyId
+    (isSuperAdmin || companyId) ? prisma.galleryImage.count(isSuperAdmin ? undefined : { where: { companyId: companyId! } }) : Promise.resolve(0),
+    (isSuperAdmin || companyId) ? prisma.platformAccount.count(isSuperAdmin ? undefined : { where: { companyId: companyId! } }) : Promise.resolve(0),
+    (isSuperAdmin || companyId)
       ? prisma.platformAccount.findMany({
-          where: { companyId },
+          where: isSuperAdmin ? undefined : { companyId: companyId! },
           select: { id: true, platform: true, displayName: true, status: true, lastUsedAt: true },
           orderBy: { updatedAt: 'desc' },
         })
@@ -136,12 +140,12 @@ dashboardRoutes.get('/overview', async (c) => {
 
   // 套餐用量
   const ownerId = user.parentId || user.userId;
-  const quotaUsage = await getUsageSummary(ownerId, user.planType);
+  const quotaUsage = await getUsageSummary(ownerId, user.planType, companyId);
 
   // 快速开始完成状态
   const hasCompany = !!companyId;
   const hasKeywords = productIds.length
-    ? (await prisma.keywordTree.count({ where: { productId: { in: productIds } }, take: 1 })) > 0
+    ? (await prisma.keywordTree.count({ where: { productId: { in: productIds } } })) > 0
     : false;
   const hasContent = contentTotal > 0;
   const hasAccount = accountCount > 0;

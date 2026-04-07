@@ -24,8 +24,12 @@ keywordRoutes.post('/distill', requireRole('OWNER', 'OPERATOR'), requireQuota('K
   const user = c.get('user');
   const { productId, seedKeywords, region, mode, provider } = c.req.valid('json');
 
+  if (!user.companyId) {
+    return c.json({ success: false, error: { code: '3001', message: '未配置企业信息' } }, 400);
+  }
+
   const product = await prisma.product.findFirst({
-    where: { id: productId, companyId: user.companyId! },
+    where: { id: productId, companyId: user.companyId },
     include: { company: true },
   });
   if (!product) {
@@ -62,8 +66,12 @@ keywordRoutes.get('/:productId', async (c) => {
   const user = c.get('user');
   const { productId } = c.req.param();
 
+  if (!user.companyId) {
+    return c.json({ success: false, error: { code: '3001', message: '未配置企业信息' } }, 400);
+  }
+
   const product = await prisma.product.findFirst({
-    where: { id: productId, companyId: user.companyId! },
+    where: { id: productId, companyId: user.companyId },
   });
   if (!product) {
     return c.json({ success: false, error: { code: '1002', message: '产品不存在' } }, 404);

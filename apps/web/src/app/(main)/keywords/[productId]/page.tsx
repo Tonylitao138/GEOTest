@@ -6,16 +6,17 @@ import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
 import { CheckCircle, FileEdit, ArrowRight, Check, X, Zap, MapPin, ChevronRight, Plus, PenLine, Target, Crosshair, Globe } from 'lucide-react';
 import { CHINA_REGIONS } from '@/lib/china-regions';
-import { ModelSelector } from '@/components/ui/model-selector';
-import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
+import { ModelSelector, usePreferredProviderLabel } from '@/components/ui/model-selector';
 
-const PROVIDER_LABEL: Record<string, string> = {
+const PROVIDER_LABEL_MAP: Record<string, string> = {
   deepseek: 'DeepSeek', qwen: '通义千问', doubao: '豆包',
   wenxin: '文心一言', kimi: 'Kimi', zhipu: '智谱清言', spark: '讯飞星火', hunyuan: '腾讯混元',
 };
-function providerLabel(provider: string) {
-  return provider ? (PROVIDER_LABEL[provider] || provider) : 'LLM';
+function getProviderLabel(provider: string, preferred: string): string {
+  if (provider) return PROVIDER_LABEL_MAP[provider] || provider;
+  return preferred || 'LLM';
 }
+import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
 
 interface KeywordNode {
   id: string;
@@ -84,6 +85,7 @@ export default function KeywordsPage() {
   const [showManualPanel, setShowManualPanel] = useState(false);
   const [distillMode, setDistillMode] = useState<'focused' | 'broad'>('focused');
   const [distillProvider, setDistillProvider] = useState('');
+  const preferredLabel = usePreferredProviderLabel();
 
   const selectedProvinceData = CHINA_REGIONS.find((r) => r.name === selProvince);
   const selectedCityData = selectedProvinceData?.children?.find((c) => c.name === selCity);
@@ -176,7 +178,7 @@ export default function KeywordsPage() {
         if (res.status === 'completed') { sessionStorage.removeItem(distillJobKey); setAutoProgress(''); return; }
         if (res.status === 'failed') { sessionStorage.removeItem(distillJobKey); throw new Error(res.error || '蒸馏任务失败，请检查LLM配置'); }
         if (pct < 30) setAutoProgress('正在分析行业语义...');
-        else if (pct < 70) setAutoProgress(`${providerLabel(distillProvider)} 生成关键词中...`);
+        else if (pct < 70) setAutoProgress(`${getProviderLabel(distillProvider, preferredLabel)} 生成关键词中...`);
         else if (pct < 90) setAutoProgress('交叉验证评分修正中...');
         else setAutoProgress('即将完成...');
       } catch (err: any) {
@@ -190,7 +192,7 @@ export default function KeywordsPage() {
   async function handleOptimize() {
     setOptimizing(true);
     setError('');
-    setAutoProgress('任务已提交，正在后台处理。您可离开本页，完成后请刷新。');
+    setAutoProgress(`${getProviderLabel(distillProvider, preferredLabel)} 正在蒸馏关键词，后台处理中...`);
     try {
       const region = getRegionValue();
       const res = await apiFetch<{ jobId: string }>('/keywords/distill', { method: 'POST', body: { productId, region: region || undefined, mode: distillMode, provider: distillProvider || undefined } });
@@ -260,7 +262,7 @@ export default function KeywordsPage() {
 
         const region = getRegionValue();
         const distillRes = await apiFetch<{ jobId: string }>('/keywords/distill', { method: 'POST', body: { productId, region: region || undefined, mode: distillMode, provider: distillProvider || undefined } });
-        setAutoProgress(`第 ${round} 轮蒸馏中，等待 ${providerLabel(distillProvider)} 生成...（已获得 ${collected.length}/${target}）`);
+        setAutoProgress(`第 ${round} 轮蒸馏中，等待 ${getProviderLabel(distillProvider, preferredLabel)} 生成...（已获得 ${collected.length}/${target}）`);
         await pollJob(distillRes.jobId);
 
         const freshData = await apiFetch<{ tree: KeywordNode[] }>(`/keywords/${productId}`);

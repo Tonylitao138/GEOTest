@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { getUser } from '@/lib/auth';
 import { FileEdit, Check, Loader2, AlertCircle, ArrowRight, KeyRound } from 'lucide-react';
-import { ModelSelector } from '@/components/ui/model-selector';
+import { ModelSelector, usePreferredProviderLabel } from '@/components/ui/model-selector';
 import { UpgradeModal, isQuotaError } from '@/components/ui/upgrade-modal';
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -70,6 +70,7 @@ export default function GenerateArticlePage() {
   const [selectedPlatform, setSelectedPlatform] = useState('');
   const [topicProvider, setTopicProvider] = useState('');
   const [articleProvider, setArticleProvider] = useState('');
+  const preferredProviderLabel = usePreferredProviderLabel();
   const [articleIntent, setArticleIntent] = useState<'tutorial' | 'conversion' | 'case_study' | 'balanced'>('balanced');
 
   const user = getUser();
@@ -244,7 +245,7 @@ export default function GenerateArticlePage() {
       try {
         const job = await apiFetch<{ status: string; progress: number; error?: string }>(`/jobs/${jobId}`);
         if (job.progress < 30) setGenProgress('正在准备上下文...');
-        else if (job.progress < 70) setGenProgress(`${providerLabel(topicProvider)} 生成话题中...`);
+        else if (job.progress < 70) setGenProgress(`${topicProvider ? providerLabel(topicProvider) : (preferredProviderLabel || 'LLM')} 生成话题中...`);
         else setGenProgress('即将完成...');
         if (job.status === 'completed') {
           const newTopics = await apiFetch<Topic[]>(`/topics?productId=${selectedProduct}&jobId=${jobId}`);
@@ -273,7 +274,8 @@ export default function GenerateArticlePage() {
     }
     setGenerating(true);
     setError('');
-    setGenProgress(`正在生成话题，${providerLabel(topicProvider)} 分析中...`);
+    const topicEffectiveLabel = topicProvider ? providerLabel(topicProvider) : (preferredProviderLabel || 'LLM');
+    setGenProgress(`正在生成话题，${topicEffectiveLabel} 分析中...`);
     try {
       const body: any = { productId: selectedProduct, count: 10 };
       if (incomingKeywords.length > 0) {
@@ -329,7 +331,8 @@ export default function GenerateArticlePage() {
         const topicLabel = topicObj?.title?.slice(0, 20) || `话题${ti + 1}`;
 
         for (let ai = 0; ai < articlesPerTopic; ai++) {
-          setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — ${providerLabel(articleProvider)} 写作中...`);
+          const effectiveLabel = articleProvider ? providerLabel(articleProvider) : (preferredProviderLabel || 'LLM');
+          setGenProgress(`正在生成 (${completed + 1}/${total})：${topicLabel}${articlesPerTopic > 1 ? ` 第${ai + 1}篇` : ''} — ${effectiveLabel} 写作中...`);
 
           try {
             let data: { jobId: string } | null = null;
@@ -366,8 +369,9 @@ export default function GenerateArticlePage() {
                 pollErrors = 0;
                 lastProgress = job.progress ?? 0;
                 debugInfo = `轮询#${attempts+1}: status=${job.status} progress=${lastProgress}`;
+                const pollLabel = articleProvider ? providerLabel(articleProvider) : (preferredProviderLabel || 'LLM');
                 if (lastProgress < 30) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 准备上下文...`);
-                else if (lastProgress < 70) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — LLM 写作中...`);
+                else if (lastProgress < 70) setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — ${pollLabel} 写作中...`);
                 else setGenProgress(`生成 (${completed + 1}/${total})：${topicLabel} — 即将完成...`);
 
                 if (job.status === 'completed') {

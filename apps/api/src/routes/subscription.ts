@@ -17,7 +17,7 @@ subscriptionRoutes.get('/', async (c) => {
 
   const owner = await prisma.user.findUnique({
     where: { id: ownerId },
-    select: { id: true, planType: true },
+    select: { id: true, planType: true, companyId: true },
   });
   if (!owner) {
     return c.json({ success: false, error: { code: '1002', message: '用户不存在' } }, 404);
@@ -27,7 +27,7 @@ subscriptionRoutes.get('/', async (c) => {
     where: { userId: ownerId },
   });
 
-  const usage = await getUsageSummary(ownerId, owner.planType);
+  const usage = await getUsageSummary(ownerId, owner.planType, owner.companyId);
 
   let planInfo: { type: string; name: string; priceCentsMonthly: number; priceCentsYearly: number; billingCycle: string };
 

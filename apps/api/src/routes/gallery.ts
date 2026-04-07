@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
+import { checkStorageQuota } from '../lib/quota';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -30,10 +31,27 @@ galleryRoutes.post('/upload', requireRole('OWNER', 'OPERATOR'), async (c) => {
     return c.json({ success: false, error: { code: '4001', message: '请选择要上传的图片' } }, 400);
   }
 
+  // 计算本次有效上传总大小（过滤非图片和超限单文件）
+  const validFiles = files.filter((f) => f.type.startsWith('image/') && f.size <= 10 * 1024 * 1024);
+  if (!validFiles.length) {
+    return c.json({ success: false, error: { code: '4001', message: '没有有效的图片文件（仅支持图片，单文件 ≤10MB）' } }, 400);
+  }
+  const totalUploadBytes = validFiles.reduce((s, f) => s + f.size, 0);
+
+  // 存储配额检查（超管不限）
+  const storageCheck = await checkStorageQuota(user.userId, user.planType, user.companyId, totalUploadBytes);
+  if (!storageCheck.allowed) {
+    return c.json({
+      success: false,
+      error: {
+        code: '4003',
+        message: `存储空间不足（已用 ${storageCheck.usedMB} MB / ${storageCheck.limitMB} MB），请删除旧图片或升级套餐`,
+      },
+    }, 403);
+  }
+
   const results = [];
-  for (const file of files) {
-    if (!file.type.startsWith('image/')) continue;
-    if (file.size > 10 * 1024 * 1024) continue;
+  for (const file of validFiles) {
 
     const ext = file.name.split('.').pop() || 'jpg';
     const savedName = `${crypto.randomUUID()}.${ext}`;

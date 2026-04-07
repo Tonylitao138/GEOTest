@@ -346,9 +346,9 @@ export default function ContentDetailPage() {
           <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
             <Tag size={13} className="text-foreground flex-shrink-0" />
-            {all.map((kw) => (
+            {all.map((kw, idx) => (
               <span
-                key={kw}
+                key={`${kw}-${idx}`}
                 onClick={() => setSearchTerm(kw)}
                 className={`text-xs px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
                   searchTerm && kw.toLowerCase().includes(searchTerm.toLowerCase())

@@ -36,9 +36,17 @@ function generatePinyinUrl(companyName: string): string {
 
 const COMPANY_CACHE_KEY = 'company_page_cache';
 
+function getCacheKey(): string {
+  try {
+    const token = localStorage.getItem('accessToken') || '';
+    // 用 token 前 16 个字符区分不同用户的缓存，防止切换账号时读到旧数据
+    return `${COMPANY_CACHE_KEY}_${token.slice(0, 16)}`;
+  } catch { return COMPANY_CACHE_KEY; }
+}
+
 function readCache(): { company: Company; products: Product[] } | null {
   try {
-    const raw = sessionStorage.getItem(COMPANY_CACHE_KEY);
+    const raw = sessionStorage.getItem(getCacheKey());
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
 }
@@ -111,7 +119,14 @@ export default function CompanyPage() {
         setForm(f);
         setSavedSnapshot(toSnapshot(f));
         setProducts(prods);
-        try { sessionStorage.setItem(COMPANY_CACHE_KEY, JSON.stringify({ company: data, products: prods })); } catch {}
+        try { sessionStorage.setItem(getCacheKey(), JSON.stringify({ company: data, products: prods })); } catch {}
+      } else {
+        // 当前账号未配置企业，清空缓存和状态，避免展示上一账号的数据
+        setCompany(null);
+        setProducts([]);
+        setForm({ name: '', industry: '', description: '', website: '' });
+        setSavedSnapshot('');
+        try { sessionStorage.removeItem(getCacheKey()); } catch {}
       }
     } catch {
       // 请求失败不清空已有数据

@@ -52,6 +52,7 @@ interface SubscriptionData {
     publishes: { used: number; limit: number };
     booster?: { articles: number; distills: number; publishes: number };
     storageMB: number;
+    usedStorageMB?: number;
     maxSubAccounts: number;
     citationMonitor: boolean;
   };
@@ -67,20 +68,44 @@ interface BoosterPack {
   tag?: string;
 }
 
+// FREE=灰 BASIC=绿 PRO=蓝 ULTIMATE=金
 const PLAN_COLORS: Record<string, string> = {
-  FREE: 'from-gray-400 to-gray-500',
-  REFERRAL: 'from-muted to-muted/500',
-  BASIC: 'from-amber-400 to-orange-500',
-  PRO: 'from-emerald-400 to-teal-500',
-  ULTIMATE: 'from-rose-500 to-pink-600',
-  SPECIAL: 'from-muted/500 to-foreground/80',
+  FREE:     'from-gray-400 to-gray-500',
+  REFERRAL: 'from-gray-400 to-gray-500',
+  BASIC:    'from-green-500 to-emerald-600',
+  PRO:      'from-blue-500 to-blue-700',
+  ULTIMATE: 'from-amber-400 to-yellow-500',
+  SPECIAL:  'from-slate-500 to-slate-700',
+};
+
+const PLAN_BADGE: Record<string, string> = {
+  FREE:     'bg-gray-100 text-gray-500',
+  REFERRAL: 'bg-gray-100 text-gray-500',
+  BASIC:    'bg-green-50 text-green-600',
+  PRO:      'bg-blue-50 text-blue-600',
+  ULTIMATE: 'bg-amber-50 text-amber-600',
+  SPECIAL:  'bg-slate-100 text-slate-600',
 };
 
 const PLAN_CARD_STYLES: Record<string, { border: string; badge: string; btn: string }> = {
-  BASIC: { border: 'border-amber-200 hover:border-amber-300', badge: 'bg-amber-50 text-amber-600', btn: 'bg-amber-500 hover:bg-amber-600' },
-  PRO: { border: 'border-emerald-200 hover:border-emerald-300', badge: 'bg-emerald-50 text-emerald-600', btn: 'bg-emerald-500 hover:bg-emerald-600' },
-  ULTIMATE: { border: 'border-rose-200 hover:border-rose-300', badge: 'bg-rose-50 text-rose-600', btn: 'bg-rose-500 hover:bg-rose-600' },
+  BASIC:    { border: 'border-green-200 hover:border-green-300',   badge: PLAN_BADGE.BASIC,    btn: 'bg-green-500 hover:bg-green-600' },
+  PRO:      { border: 'border-blue-200 hover:border-blue-300',     badge: PLAN_BADGE.PRO,      btn: 'bg-blue-500 hover:bg-blue-600' },
+  ULTIMATE: { border: 'border-amber-200 hover:border-amber-300',   badge: PLAN_BADGE.ULTIMATE, btn: 'bg-amber-500 hover:bg-amber-600' },
 };
+
+// 表头：顶部彩色粗边框标识当前套餐，无背景
+// 当前套餐列高亮色（用于 box-shadow 四周边框 + 顶部粗线）
+const PLAN_CURRENT_ACCENT: Record<string, string> = {
+  FREE:     '#9ca3af',
+  BASIC:    '#22c55e',
+  PRO:      '#3b82f6',
+  ULTIMATE: '#f59e0b',
+};
+// box-shadow 实现四周完整圆角高亮，不影响原有 border 布局
+function planCurrentShadow(type: string): React.CSSProperties {
+  const color = PLAN_CURRENT_ACCENT[type] || '#9ca3af';
+  return { boxShadow: `inset 0 0 0 2px ${color}`, borderRadius: '6px' };
+}
 
 const UPGRADE_MODAL_PLANS = [
   { type: 'BASIC',   name: '基础版', tag: '小微企业首选', monthlyPrice: 39900,  yearlyPrice: 35880  },
@@ -196,7 +221,7 @@ export default function AccountPage() {
         startPolling(result.outTradeNo);
       }
     } catch (err: any) {
-      alert(err.message || '创建订单失败');
+      setError(err.message || '创建订单失败，请联系管理员');
     } finally {
       setBuyingId(null);
     }
@@ -216,7 +241,7 @@ export default function AccountPage() {
         startPolling(result.outTradeNo);
       }
     } catch (err: any) {
-      alert(err.message || '创建订单失败');
+      setError(err.message || '创建订单失败，请联系管理员');
     } finally {
       setUpgradingType(null);
     }
@@ -333,6 +358,19 @@ export default function AccountPage() {
         </div>
       </div>
 
+      {/* 操作错误提示 */}
+      {error && subData && (
+        <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={14} className="flex-shrink-0" />
+            {error}
+          </div>
+          <button onClick={() => setError(null)} className="text-destructive/70 hover:text-destructive cursor-pointer flex-shrink-0">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* 支付状态 */}
       {paymentPolling && (
         <div className="bg-muted border border-amber-200 rounded-lg p-4 flex items-center gap-3">
@@ -425,9 +463,29 @@ export default function AccountPage() {
                 <HardDrive size={14} className="text-muted-foreground" />
                 <span className="text-sm text-muted-foreground">存储空间</span>
               </div>
-              <span className="text-sm font-medium text-foreground">
-                {usage.storageMB >= 1024 ? `${(usage.storageMB / 1024).toFixed(0)} GB` : `${usage.storageMB} MB`}
-              </span>
+              {usage.storageMB < 0 ? (
+                <span className="text-sm font-medium text-foreground">不限</span>
+              ) : (() => {
+                const usedMB = usage.usedStorageMB ?? 0;
+                const limitMB = usage.storageMB;
+                const pct = limitMB > 0 ? Math.min(100, Math.round(usedMB / limitMB * 100)) : 0;
+                const usedLabel = usedMB >= 1024 ? `${(usedMB / 1024).toFixed(1)} GB` : `${usedMB} MB`;
+                const limitLabel = limitMB >= 1024 ? `${(limitMB / 1024).toFixed(0)} GB` : `${limitMB} MB`;
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-foreground">{usedLabel} / {limitLabel}</span>
+                      <span className={`text-xs ${pct >= 90 ? 'text-destructive' : 'text-muted-foreground'}`}>{pct}%</span>
+                    </div>
+                    <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${pct >= 90 ? 'bg-destructive' : pct >= 70 ? 'bg-amber-500' : 'bg-primary'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
             <div className="p-4 border border-border rounded-lg">
               <div className="flex items-center gap-2 mb-1">
@@ -467,7 +525,7 @@ export default function AccountPage() {
             {isOwner && (
               <button
                 onClick={() => setShowUpgrade(true)}
-                className="flex items-center gap-2 px-6 py-2.5 text-sm text-background bg-gradient-to-r from-amber-500 to-orange-500 rounded-lg hover:from-amber-600 hover:to-orange-600 transition-all cursor-pointer shadow-md"
+                className="flex items-center gap-2 px-6 py-2.5 text-sm text-white bg-gradient-to-r from-green-500 to-blue-500 rounded-lg hover:from-green-600 hover:to-blue-600 transition-all cursor-pointer shadow-md"
               >
                 <Star size={16} />
                 查看套餐并升级
@@ -480,8 +538,8 @@ export default function AccountPage() {
         </div>
       )}
 
-      {/* 充值包（仅付费用户，特殊账户不需要购买） */}
-      {isPaid && !isSpecial && (
+      {/* 充值包（付费用户及特殊账户均可购买） */}
+      {(isPaid || isSpecial) && (
         <div className="bg-card rounded-lg p-6 shadow-sm border border-border">
           <div className="flex items-center justify-between mb-5">
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
@@ -524,7 +582,7 @@ export default function AccountPage() {
                   <button
                     onClick={() => handleBuyBooster(pack.id)}
                     disabled={buyingId === pack.id}
-                    className="flex items-center gap-1.5 px-4 py-2 text-sm text-background bg-muted0 rounded-lg hover:bg-foreground text-background transition-colors cursor-pointer disabled:opacity-50"
+                    className="flex items-center gap-1.5 px-4 py-2 text-sm text-background bg-foreground rounded-lg hover:bg-foreground/90 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {buyingId === pack.id ? (
                       <Loader2 size={14} className="animate-spin" />
@@ -625,9 +683,9 @@ export default function AccountPage() {
                 <div className="p-4 border-r border-border" />
 
                 {/* 免费试用列 */}
-                <div className={`p-4 border-r border-border ${plan?.type === 'FREE' ? 'bg-muted/60' : ''}`}>
+                <div className="p-4 border-r border-border" style={plan?.type === 'FREE' ? planCurrentShadow('FREE') : {}}>
                   <div className="mb-3">
-                    <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium mb-2 bg-muted text-muted-foreground">永久免费</span>
+                    <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium mb-2 bg-gray-100 text-gray-500">永久免费</span>
                     <div className="flex items-baseline gap-1">
                       <span className="text-foreground font-black text-xl">¥0</span>
                       <span className="text-muted-foreground text-xs">/月</span>
@@ -635,7 +693,7 @@ export default function AccountPage() {
                     <p className="text-[11px] text-muted-foreground mt-0.5">注册即获得</p>
                   </div>
                   {plan?.type === 'FREE' ? (
-                    <div className="text-center text-[11px] text-muted-foreground font-medium py-1.5 border border-border rounded-lg">当前计划</div>
+                    <div className="text-center text-[11px] font-medium py-1.5 rounded-lg border" style={{ borderColor: PLAN_CURRENT_ACCENT.FREE, color: PLAN_CURRENT_ACCENT.FREE }}>当前计划</div>
                   ) : (
                     <div className="text-center text-[11px] text-muted-foreground/40 py-1.5">—</div>
                   )}
@@ -651,7 +709,7 @@ export default function AccountPage() {
                     ? `年付 ¥${((p.yearlyPrice * 12) / 100).toFixed(0)}`
                     : '按月计费';
                   return (
-                    <div key={p.type} className={`p-4 border-r border-border last:border-r-0 ${isCurrent ? 'bg-muted/60' : ''}`}>
+                    <div key={p.type} className="p-4 border-r border-border last:border-r-0" style={isCurrent ? planCurrentShadow(p.type) : {}}>
                       <div className="mb-3">
                         <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium mb-2 ${style.badge}`}>{p.tag}</span>
                         <div className="flex items-baseline gap-1">
@@ -661,7 +719,7 @@ export default function AccountPage() {
                         <p className="text-[11px] text-muted-foreground mt-0.5">{subPrice}</p>
                       </div>
                       {isCurrent ? (
-                        <div className="text-center text-[11px] text-muted-foreground font-medium py-1.5 border border-border rounded-lg">当前计划</div>
+                        <div className="text-center text-[11px] font-medium py-1.5 border rounded-lg" style={{ borderColor: PLAN_CURRENT_ACCENT[p.type], color: PLAN_CURRENT_ACCENT[p.type] }}>当前计划</div>
                       ) : (
                         <button
                           onClick={() => handleUpgrade(p.type, p.name)}
@@ -698,7 +756,7 @@ export default function AccountPage() {
                       const val = row.values[0];
                       const isCurrent = plan?.type === 'FREE';
                       return (
-                        <div className={`px-4 py-2 border-r border-border text-center ${isCurrent ? 'bg-muted/30' : ''}`}>
+                        <div className="px-4 py-2 border-r border-border text-center">
                           {val === true  && <span className="text-emerald-500 font-bold">✓</span>}
                           {val === false && <span className="text-muted-foreground/30">—</span>}
                           {typeof val === 'string' && <span className="text-xs text-foreground">{val}</span>}
@@ -709,7 +767,7 @@ export default function AccountPage() {
                     {row.values.slice(1).map((val, vi) => {
                       const isCurrent = UPGRADE_MODAL_PLANS[vi].type === plan?.type;
                       return (
-                        <div key={vi} className={`px-4 py-2 border-r border-border last:border-r-0 text-center ${isCurrent ? 'bg-muted/30' : ''}`}>
+                        <div key={vi} className="px-4 py-2 border-r border-border last:border-r-0 text-center">
                           {val === true  && <span className="text-emerald-500 font-bold">✓</span>}
                           {val === false && <span className="text-muted-foreground/30">—</span>}
                           {typeof val === 'string' && <span className="text-xs text-foreground">{val}</span>}

@@ -307,9 +307,9 @@ export default function ContentPage() {
                     {keywords.length > 0 && (
                       <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                         <Tag size={11} className="text-foreground flex-shrink-0" />
-                        {keywords.slice(0, 6).map((kw) => (
+                        {keywords.slice(0, 6).map((kw, idx) => (
                           <span
-                            key={kw}
+                            key={`${kw}-${idx}`}
                             onClick={() => setSearchTerm(kw)}
                             className={`text-[11px] px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
                               searchTerm && kw.toLowerCase().includes(searchTerm.toLowerCase())

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
+import { checkStorageQuota } from '../lib/quota';
 import { vectorizeDocument } from '../services/knowledge-vectorizer';
 import { searchKnowledge } from '../services/knowledge-search';
 import { deleteByDocId } from '../lib/qdrant';
@@ -48,6 +49,18 @@ knowledgeRoutes.post('/upload', requireRole('OWNER', 'OPERATOR'), async (c) => {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
   if (!allowed.includes(file.type) && !file.name.endsWith('.md')) {
     return c.json({ success: false, error: { code: '1001', message: '仅支持 PDF/Word/Markdown 文件' } }, 400);
+  }
+
+  // 存储配额检查（用文件大小估算写入字节数）
+  const storageCheck = await checkStorageQuota(user.userId, user.planType, user.companyId, file.size);
+  if (!storageCheck.allowed) {
+    return c.json({
+      success: false,
+      error: {
+        code: '4003',
+        message: `存储空间不足（已用 ${storageCheck.usedMB} MB / ${storageCheck.limitMB} MB），请删除旧文档或升级套餐`,
+      },
+    }, 403);
   }
 
   const text = await file.text();

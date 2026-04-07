@@ -114,8 +114,12 @@ companyRoutes.patch('/products/:id', requireRole('OWNER', 'OPERATOR'), zValidato
   const user = c.get('user');
   const { id } = c.req.param();
 
+  if (!user.companyId) {
+    return c.json({ success: false, error: { code: '3001', message: '未配置企业信息' } }, 400);
+  }
+
   const product = await prisma.product.findFirst({
-    where: { id, companyId: user.companyId! },
+    where: { id, companyId: user.companyId },
   });
   if (!product) {
     return c.json({ success: false, error: { code: '1002', message: '产品不存在' } }, 404);
@@ -133,8 +137,12 @@ companyRoutes.delete('/products/:id', requireRole('OWNER'), async (c) => {
   const user = c.get('user');
   const { id } = c.req.param();
 
+  if (!user.companyId) {
+    return c.json({ success: false, error: { code: '3001', message: '未配置企业信息' } }, 400);
+  }
+
   const product = await prisma.product.findFirst({
-    where: { id, companyId: user.companyId! },
+    where: { id, companyId: user.companyId },
   });
   if (!product) {
     return c.json({ success: false, error: { code: '1002', message: '产品不存在' } }, 404);
@@ -149,6 +157,11 @@ companyRoutes.delete('/products/:id', requireRole('OWNER'), async (c) => {
       const contentIds = contents.map((c) => c.id);
 
       if (contentIds.length > 0) {
+        const publications = await tx.publication.findMany({ where: { contentId: { in: contentIds } }, select: { id: true } });
+        const publicationIds = publications.map((p) => p.id);
+        if (publicationIds.length > 0) {
+          await tx.citation.deleteMany({ where: { publicationId: { in: publicationIds } } });
+        }
         await tx.publication.deleteMany({ where: { contentId: { in: contentIds } } });
         await tx.contentVersion.deleteMany({ where: { contentId: { in: contentIds } } });
         await tx.qualityReport.deleteMany({ where: { contentId: { in: contentIds } } });

@@ -2,6 +2,69 @@ import type { PlanType, UsageType } from '@prisma/client';
 import { prisma } from './prisma';
 import { PLANS } from '@geo/shared';
 
+// ===== 存储配额 =====
+
+/** 获取套餐存储上限（字节），SUPER_ADMIN / SPECIAL 不限制时传入 -1 表示无限 */
+function getStorageLimitBytes(planType: string, specialStorageMB?: number): number {
+  if (planType === 'SPECIAL') return (specialStorageMB ?? 0) * 1024 * 1024;
+  const plan = PLANS[planType as Exclude<PlanType, 'SPECIAL'>];
+  if (!plan) return 0;
+  return plan.quota.storageMB * 1024 * 1024;
+}
+
+/** 查询某企业当前已用存储（字节）：图库 fileSize 字段 + 知识库 content 字节长度 */
+export async function getUsedStorageBytes(companyId: string): Promise<number> {
+  const [galleryResult, knowledgeResult] = await Promise.all([
+    prisma.galleryImage.aggregate({
+      where: { companyId },
+      _sum: { fileSize: true },
+    }),
+    prisma.$queryRaw<{ total: bigint }[]>`
+      SELECT COALESCE(SUM(LENGTH("content")), 0) AS total
+      FROM "knowledge_docs"
+      WHERE "companyId" = ${companyId}
+    `,
+  ]);
+  const galleryBytes = galleryResult._sum.fileSize ?? 0;
+  const knowledgeBytes = Number(knowledgeResult[0]?.total ?? 0);
+  return galleryBytes + knowledgeBytes;
+}
+
+/** 检查上传是否会超出存储配额。SUPER_ADMIN 不受限直接通过。 */
+export async function checkStorageQuota(
+  userId: string,
+  planType: string,
+  companyId: string,
+  uploadBytes: number,
+): Promise<{ allowed: boolean; usedMB: number; limitMB: number }> {
+  // 超管不限
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (u?.role === 'SUPER_ADMIN') {
+    return { allowed: true, usedMB: 0, limitMB: -1 };
+  }
+
+  let limitBytes: number;
+  if (planType === 'SPECIAL') {
+    const config = await prisma.specialAccountConfig.findUnique({ where: { userId }, select: { storageMB: true } });
+    limitBytes = (config?.storageMB ?? 0) * 1024 * 1024;
+  } else {
+    limitBytes = getStorageLimitBytes(planType);
+  }
+
+  if (limitBytes <= 0) {
+    return { allowed: false, usedMB: 0, limitMB: 0 };
+  }
+
+  const used = await getUsedStorageBytes(companyId);
+  const usedMB = Math.round(used / 1024 / 1024 * 10) / 10;
+  const limitMB = Math.round(limitBytes / 1024 / 1024);
+  return {
+    allowed: used + uploadBytes <= limitBytes,
+    usedMB,
+    limitMB,
+  };
+}
+
 const LIFETIME_PLANS: PlanType[] = ['REFERRAL', 'SPECIAL'];
 
 function getCurrentPeriodKey(planType: PlanType): string {
@@ -103,8 +166,10 @@ export async function recordUsage(userId: string, planType: PlanType, usageType:
   });
 }
 
-export async function getUsageSummary(userId: string, planType: PlanType) {
-  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+export async function getUsageSummary(userId: string, planType: PlanType, companyId?: string | null) {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, companyId: true } });
+  const resolvedCompanyId = companyId ?? u?.companyId ?? null;
+
   if (u?.role === 'SUPER_ADMIN') {
     const [articles, distills, publishes] = await Promise.all([
       getUsageCount(userId, planType, 'ARTICLE_GENERATE'),
@@ -120,6 +185,7 @@ export async function getUsageSummary(userId: string, planType: PlanType) {
       publishes: { used: publishes, limit: UNLIMITED },
       booster: { articles: 0, distills: 0, publishes: 0 },
       storageMB: UNLIMITED,
+      usedStorageMB: 0,
       maxSubAccounts: UNLIMITED,
       citationMonitor: true,
     };
@@ -127,10 +193,11 @@ export async function getUsageSummary(userId: string, planType: PlanType) {
 
   if (planType === 'SPECIAL') {
     const config = await prisma.specialAccountConfig.findUnique({ where: { userId } });
-    const [articles, distills, publishes] = await Promise.all([
+    const [articles, distills, publishes, usedBytes] = await Promise.all([
       getUsageCount(userId, planType, 'ARTICLE_GENERATE'),
       getUsageCount(userId, planType, 'KEYWORD_DISTILL'),
       getUsageCount(userId, planType, 'PUBLISH'),
+      resolvedCompanyId ? getUsedStorageBytes(resolvedCompanyId) : Promise.resolve(0),
     ]);
     return {
       planType,
@@ -141,6 +208,7 @@ export async function getUsageSummary(userId: string, planType: PlanType) {
       publishes: { used: publishes, limit: config?.publishesPerMonth ?? 0 },
       booster: { articles: 0, distills: 0, publishes: 0 },
       storageMB: config?.storageMB ?? 0,
+      usedStorageMB: Math.round(usedBytes / 1024 / 1024 * 10) / 10,
       maxSubAccounts: config?.maxSubAccounts ?? 0,
       citationMonitor: config?.citationMonitor ?? false,
     };
@@ -157,18 +225,20 @@ export async function getUsageSummary(userId: string, planType: PlanType) {
       publishes: { used: 0, limit: 0 },
       booster: { articles: 0, distills: 0, publishes: 0 },
       storageMB: 0,
+      usedStorageMB: 0,
       maxSubAccounts: 0,
       citationMonitor: false,
     };
   }
 
-  const [articles, distills, publishes, boostArticles, boostDistills, boostPublishes] = await Promise.all([
+  const [articles, distills, publishes, boostArticles, boostDistills, boostPublishes, usedBytes] = await Promise.all([
     getUsageCount(userId, planType, 'ARTICLE_GENERATE'),
     getUsageCount(userId, planType, 'KEYWORD_DISTILL'),
     getUsageCount(userId, planType, 'PUBLISH'),
     getBoosterExtra(userId, planType, 'ARTICLE_GENERATE'),
     getBoosterExtra(userId, planType, 'KEYWORD_DISTILL'),
     getBoosterExtra(userId, planType, 'PUBLISH'),
+    resolvedCompanyId ? getUsedStorageBytes(resolvedCompanyId) : Promise.resolve(0),
   ]);
 
   return {
@@ -180,6 +250,7 @@ export async function getUsageSummary(userId: string, planType: PlanType) {
     publishes: { used: publishes, limit: plan.quota.publishesPerMonth + boostPublishes },
     booster: { articles: boostArticles, distills: boostDistills, publishes: boostPublishes },
     storageMB: plan.quota.storageMB,
+    usedStorageMB: Math.round(usedBytes / 1024 / 1024 * 10) / 10,
     maxSubAccounts: plan.quota.maxSubAccounts,
     citationMonitor: plan.quota.citationMonitor,
   };
