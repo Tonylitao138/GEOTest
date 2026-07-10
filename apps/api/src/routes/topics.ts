@@ -69,12 +69,13 @@ topicRoutes.get('/', async (c) => {
   const where: any = {};
   if (productId) where.productId = productId;
   if (jobId) where.jobId = jobId;
-  if (user.role !== 'SUPER_ADMIN') {
-    where.product = { companyId: user.companyId };
+  const scopedCompanyId = user.role === 'SUPER_ADMIN' ? null : user.companyId;
+  if (scopedCompanyId) {
+    where.product = { companyId: scopedCompanyId };
   }
 
-  if (productId && user.role !== 'SUPER_ADMIN') {
-    const product = await prisma.product.findFirst({ where: { id: productId, companyId: user.companyId } });
+  if (productId && scopedCompanyId) {
+    const product = await prisma.product.findFirst({ where: { id: productId, companyId: scopedCompanyId } });
     if (!product) return c.json({ success: false, error: { code: '1002', message: '产品不存在' } }, 404);
   }
 
